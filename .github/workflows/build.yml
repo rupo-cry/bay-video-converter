@@ -1,0 +1,410 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/rupom/bayconverter
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'BayVideoConverter'
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.rupom.bayconverter'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.rupom.bayconverter'
+                  minSdk 29
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+                  ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              packaging { jniLibs { useLegacyPackaging true } }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <application android:label="Bay Video Converter"
+                  android:icon="@android:drawable/ic_media_play"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".ConvertService" android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+              </application>
+          </manifest>
+          EOF
+      - name: Create app screen
+        run: |
+          cat > app/src/main/java/com/rupom/bayconverter/MainActivity.java <<'EOF'
+          package com.rupom.bayconverter;
+
+          import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.Gravity;
+          import android.widget.*;
+          import java.util.ArrayList;
+
+          public class MainActivity extends Activity {
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final ArrayList<Uri> uris = new ArrayList<>();
+              private Spinner format, size;
+              private Button pick, start, cancel;
+              private TextView info;
+
+              private final Runnable refresh = new Runnable() {
+                  public void run() {
+                      if (info != null) {
+                          boolean busy = ConvertService.running;
+                          pick.setEnabled(!busy);
+                          start.setEnabled(!busy);
+                          cancel.setEnabled(busy);
+                          if (!ConvertService.report.isEmpty()) info.setText(ConvertService.report);
+                      }
+                      handler.postDelayed(this, 500);
+                  }
+              };
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  TextView splash = new TextView(this);
+                  splash.setText("Bay Video Converter\n\nCreated by Rupom");
+                  splash.setTextSize(26);
+                  splash.setGravity(Gravity.CENTER);
+                  splash.setAlpha(0f);
+                  splash.setScaleX(0.7f);
+                  splash.setScaleY(0.7f);
+                  setContentView(splash);
+                  splash.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(1200).start();
+                  handler.postDelayed(this::showMain, 2000);
+              }
+
+              private void showMain() {
+                  if (isFinishing() || isDestroyed()) return;
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(40, 60, 40, 40);
+                  pick = button(root, "Select videos (max 10)");
+                  format = spinner(root, "File format", "3GP", "AVI");
+                  size = spinner(root, "Resolution", "320x240", "176x144");
+                  start = button(root, "Convert");
+                  cancel = button(root, "Cancel");
+                  info = new TextView(this);
+                  info.setText("No videos selected");
+                  root.addView(info);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(root);
+                  setContentView(scroll);
+
+                  pick.setOnClickListener(v -> {
+                      Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                      i.addCategory(Intent.CATEGORY_OPENABLE);
+                      i.setType("video/*");
+                      i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                      startActivityForResult(i, 1);
+                  });
+                  start.setOnClickListener(v -> {
+                      if (uris.isEmpty()) {
+                          info.setText("Select videos first");
+                          return;
+                      }
+                      ConvertService.running = true;
+                      Intent i = new Intent(this, ConvertService.class);
+                      i.putParcelableArrayListExtra("uris", uris);
+                      i.putExtra("format", (String) format.getSelectedItem());
+                      i.putExtra("size", (String) size.getSelectedItem());
+                      startForegroundService(i);
+                  });
+                  cancel.setOnClickListener(v -> ConvertService.cancel());
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
+                  }
+              }
+
+              private Button button(LinearLayout parent, String text) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  parent.addView(b);
+                  return b;
+              }
+
+              private Spinner spinner(LinearLayout parent, String label, String... items) {
+                  TextView t = new TextView(this);
+                  t.setText(label);
+                  parent.addView(t);
+                  Spinner s = new Spinner(this);
+                  s.setAdapter(new ArrayAdapter<>(this,
+                          android.R.layout.simple_spinner_dropdown_item, items));
+                  parent.addView(s);
+                  return s;
+              }
+
+              @Override
+              protected void onActivityResult(int request, int result, Intent data) {
+                  if (result != RESULT_OK || data == null || info == null) return;
+                  uris.clear();
+                  ClipData clip = data.getClipData();
+                  int count = clip != null ? clip.getItemCount() : 1;
+                  for (int i = 0; i < count && i < 10; i++) {
+                      uris.add(clip != null ? clip.getItemAt(i).getUri() : data.getData());
+                  }
+                  ConvertService.report = "";
+                  info.setText(uris.size() + " video(s) selected"
+                          + (count > 10 ? " (only first 10)" : ""));
+              }
+
+              @Override
+              protected void onStart() {
+                  super.onStart();
+                  handler.post(refresh);
+              }
+
+              @Override
+              protected void onStop() {
+                  handler.removeCallbacks(refresh);
+                  super.onStop();
+              }
+          }
+          EOF
+      - name: Create converter
+        run: |
+          cat > app/src/main/java/com/rupom/bayconverter/ConvertService.java <<'EOF'
+          package com.rupom.bayconverter;
+
+          import android.app.*;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.IBinder;
+          import android.os.PowerManager;
+          import android.provider.MediaStore;
+          import java.io.*;
+          import java.util.*;
+
+          public class ConvertService extends Service {
+              static volatile boolean running;
+              static volatile String report = "";
+              private static volatile boolean cancelled;
+              private static volatile Process process;
+
+              static void cancel() {
+                  cancelled = true;
+                  Process p = process;
+                  if (p != null) p.destroy();
+              }
+
+              @Override
+              public IBinder onBind(Intent intent) { return null; }
+
+              @Override
+              @SuppressWarnings("deprecation")
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  getSystemService(NotificationManager.class).createNotificationChannel(
+                          new NotificationChannel("c", "Conversion", NotificationManager.IMPORTANCE_LOW));
+                  startForeground(1, new Notification.Builder(this, "c")
+                          .setSmallIcon(android.R.drawable.stat_sys_download)
+                          .setContentTitle("Converting videos").build());
+                  if (intent == null) {
+                      stopSelf();
+                      return START_NOT_STICKY;
+                  }
+                  ArrayList<Uri> uris = intent.getParcelableArrayListExtra("uris");
+                  boolean avi = "AVI".equals(intent.getStringExtra("format"));
+                  String size = intent.getStringExtra("size");
+                  cancelled = false;
+                  running = true;
+
+                  new Thread(() -> {
+                      PowerManager.WakeLock lock = getSystemService(PowerManager.class)
+                              .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bay:convert");
+                      lock.acquire(6 * 60 * 60 * 1000L);
+                      StringBuilder done = new StringBuilder();
+                      for (int i = 0; i < uris.size() && !cancelled; i++) {
+                          String head = "Video " + (i + 1) + "/" + uris.size();
+                          report = done + head + ": converting...";
+                          try {
+                              convert(uris.get(i), i + 1, avi, size, done + head);
+                              done.append(head).append(": done\n");
+                          } catch (Exception e) {
+                              done.append(head).append(": failed ").append(e.getMessage()).append('\n');
+                          }
+                      }
+                      report = done + (cancelled ? "Cancelled" : "Finished. Folder: Movies/BayConverter");
+                      if (lock.isHeld()) lock.release();
+                      running = false;
+                      stopForeground(true);
+                      stopSelf();
+                  }).start();
+                  return START_NOT_STICKY;
+              }
+
+              private void convert(Uri uri, int number, boolean avi, String size, String head)
+                      throws Exception {
+                  String ext = avi ? ".avi" : ".3gp";
+                  File in = new File(getCacheDir(), "input.tmp");
+                  File out = new File(getCacheDir(), "output" + ext);
+                  try {
+                      try (InputStream a = getContentResolver().openInputStream(uri);
+                           OutputStream b = new FileOutputStream(in)) {
+                          copy(a, b);
+                      }
+                      String wh = size.replace('x', ':');
+                      List<String> c = new ArrayList<>(Arrays.asList(
+                              getApplicationInfo().nativeLibraryDir + "/libffmpeg.so",
+                              "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1",
+                              "-i", in.getAbsolutePath(), "-map", "0:v:0", "-map", "0:a:0?",
+                              "-vf", "scale=" + wh + ":force_original_aspect_ratio=decrease"
+                                      + ":force_divisible_by=2,pad=" + wh
+                                      + ":(ow-iw)/2:(oh-ih)/2,setsar=1",
+                              "-r", "15", "-pix_fmt", "yuv420p", "-c:v", "mpeg4", "-bf", "0",
+                              "-g", "30", "-b:v", size.startsWith("320") ? "300k" : "150k"));
+                      if (avi) {
+                          c.addAll(Arrays.asList("-vtag", "XVID", "-c:a", "libmp3lame",
+                                  "-ar", "22050", "-ac", "1", "-b:a", "64k"));
+                      } else {
+                          c.addAll(Arrays.asList("-c:a", "libopencore_amrnb",
+                                  "-ar", "8000", "-ac", "1", "-b:a", "12.2k"));
+                      }
+                      c.add(out.getAbsolutePath());
+
+                      Process p = new ProcessBuilder(c).redirectErrorStream(true).start();
+                      process = p;
+                      String error = "";
+                      try (BufferedReader r = new BufferedReader(
+                              new InputStreamReader(p.getInputStream()))) {
+                          String line;
+                          while ((line = r.readLine()) != null) {
+                              if (line.startsWith("out_time=")) {
+                                  report = head + ": converted up to " + line.substring(9);
+                              } else if (!line.matches("^[a-z0-9_]+=.*")) {
+                                  error = line;
+                              }
+                          }
+                      }
+                      if (p.waitFor() != 0 || cancelled) throw new IOException(error);
+                      save(out, "bay_" + System.currentTimeMillis() + "_" + number + ext,
+                              avi ? "video/avi" : "video/3gpp");
+                  } finally {
+                      process = null;
+                      in.delete();
+                      out.delete();
+                  }
+              }
+
+              private void save(File file, String name, String mime) throws IOException {
+                  ContentValues v = new ContentValues();
+                  v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                  v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                  v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/BayConverter");
+                  Uri target = getContentResolver()
+                          .insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v);
+                  if (target == null) throw new IOException("Cannot save");
+                  try (InputStream a = new FileInputStream(file);
+                       OutputStream b = getContentResolver().openOutputStream(target)) {
+                      copy(a, b);
+                  }
+              }
+
+              private static void copy(InputStream in, OutputStream out) throws IOException {
+                  byte[] buffer = new byte[65536];
+                  int n;
+                  while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+              }
+          }
+          EOF
+      - name: Build FFmpeg
+        run: |
+          ROOT="$PWD"
+          TOOL="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir work && cd work
+          curl -fL --retry 5 -o ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+          curl -fL --retry 5 -o lame.tar.gz https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+          curl -fL --retry 5 -o amr.tar.gz https://downloads.sourceforge.net/project/opencore-amr/opencore-amr/opencore-amr-0.1.6.tar.gz
+          for ABI in arm64-v8a armeabi-v7a; do
+            if [ $ABI = arm64-v8a ]; then
+              HOST=aarch64-linux-android; CC_NAME=aarch64-linux-android29; ARCH="--arch=aarch64"
+            else
+              HOST=arm-linux-androideabi; CC_NAME=armv7a-linux-androideabi29; ARCH="--arch=arm --cpu=armv7-a"
+            fi
+            B="$ROOT/work/$ABI"; P="$B/prefix"; mkdir -p "$P"
+            for F in ffmpeg.tar.xz lame.tar.gz amr.tar.gz; do tar -xf $F -C "$B"; done
+            for LIB in lame-3.100 opencore-amr-0.1.6; do
+              (
+                cd "$B/$LIB"
+                EXTRA=""
+                if [ $LIB = lame-3.100 ]; then EXTRA="--disable-frontend"; fi
+                CC="$TOOL/$CC_NAME-clang" CXX="$TOOL/$CC_NAME-clang++" \
+                AR="$TOOL/llvm-ar" RANLIB="$TOOL/llvm-ranlib" CFLAGS="-O2 -fPIC" CXXFLAGS="-O2 -fPIC" \
+                ./configure --host=$HOST --prefix="$P" --disable-shared --enable-static $EXTRA
+                make -j$(nproc)
+                make install
+              )
+            done
+            (
+              cd "$B/ffmpeg-7.1.1"
+              ./configure --target-os=android $ARCH --enable-cross-compile \
+                --cc="$TOOL/$CC_NAME-clang" --cxx="$TOOL/$CC_NAME-clang++" \
+                --ar="$TOOL/llvm-ar" --ranlib="$TOOL/llvm-ranlib" \
+                --nm="$TOOL/llvm-nm" --strip="$TOOL/llvm-strip" \
+                --enable-version3 --enable-libmp3lame --enable-libopencore-amrnb \
+                --disable-autodetect --disable-network --disable-doc \
+                --disable-ffplay --disable-ffprobe --enable-pic \
+                --extra-cflags="-I$P/include" \
+                --extra-ldflags="-L$P/lib -static-libstdc++ -Wl,-z,max-page-size=16384" \
+                --extra-libs="-lm"
+              make -j$(nproc) ffmpeg
+              mkdir -p "$ROOT/app/src/main/jniLibs/$ABI"
+              cp ffmpeg "$ROOT/app/src/main/jniLibs/$ABI/libffmpeg.so"
+              "$TOOL/llvm-strip" "$ROOT/app/src/main/jniLibs/$ABI/libffmpeg.so"
+            )
+          done
+      - name: Build APK
+        run: |
+          gradle :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk BayVideoConverter.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" BayVideoConverter.apk --repo "${{ github.repository }}" --title "Build ${{ github.run_number }}" --notes "APK"
