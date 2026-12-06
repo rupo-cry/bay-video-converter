@@ -18,7 +18,7 @@ jobs:
           gradle-version: '8.9'
       - name: Create project
         run: |
-          mkdir -p app/src/main/java/com/rupom/bayconverter
+          mkdir -p app/src/main/java/com/rupom/bayconverter app/src/main/res/drawable
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -37,8 +37,8 @@ jobs:
                   applicationId 'com.rupom.bayconverter'
                   minSdk 29
                   targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '2.0'
                   ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
               }
               compileOptions {
@@ -48,6 +48,14 @@ jobs:
               packaging { jniLibs { useLegacyPackaging true } }
           }
           EOF
+          cat > app/src/main/res/drawable/icon.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#4F46E5" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M40,30L82,54L40,78z"/>
+          </vector>
+          EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -55,10 +63,9 @@ jobs:
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.WAKE_LOCK" />
               <application android:label="Bay Video Converter"
-                  android:icon="@android:drawable/ic_media_play"
+                  android:icon="@drawable/icon"
                   android:theme="@android:style/Theme.Material.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true"
-                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
+                  <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -75,68 +82,146 @@ jobs:
           package com.rupom.bayconverter;
 
           import android.app.Activity;
+          import android.app.AlertDialog;
           import android.content.ClipData;
           import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.res.ColorStateList;
+          import android.content.res.Configuration;
+          import android.database.Cursor;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
           import android.os.Handler;
           import android.os.Looper;
+          import android.provider.OpenableColumns;
           import android.view.Gravity;
           import android.widget.*;
           import java.util.ArrayList;
 
           public class MainActivity extends Activity {
+              private static final int ACCENT = 0xFF4F46E5;
+              private static final ArrayList<Uri> uris = new ArrayList<>();
+              private static final ArrayList<String> names = new ArrayList<>();
               private final Handler handler = new Handler(Looper.getMainLooper());
-              private final ArrayList<Uri> uris = new ArrayList<>();
-              private Spinner format, size;
+              private SharedPreferences prefs;
+              private boolean dark;
+              private Spinner format, size, minutes, cores;
+              private SeekBar fps;
+              private Switch split;
               private Button pick, start, cancel;
-              private TextView info;
+              private TextView files, status, currentText, totalText;
+              private ProgressBar current, total;
 
               private final Runnable refresh = new Runnable() {
                   public void run() {
-                      if (info != null) {
-                          boolean busy = ConvertService.running;
-                          pick.setEnabled(!busy);
-                          start.setEnabled(!busy);
-                          cancel.setEnabled(busy);
-                          if (!ConvertService.report.isEmpty()) info.setText(ConvertService.report);
-                      }
-                      handler.postDelayed(this, 500);
+                      update();
+                      handler.postDelayed(this, 400);
                   }
               };
 
               @Override
               protected void onCreate(Bundle state) {
+                  prefs = getSharedPreferences("settings", MODE_PRIVATE);
+                  int theme = prefs.getInt("theme", 0);
+                  boolean systemDark = (getResources().getConfiguration().uiMode
+                          & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+                  dark = theme == 2 || (theme == 0 && systemDark);
+                  setTheme(dark ? android.R.style.Theme_Material_NoActionBar
+                          : android.R.style.Theme_Material_Light_NoActionBar);
                   super.onCreate(state);
+                  getWindow().setStatusBarColor(ACCENT);
+                  if (state != null) {
+                      showMain();
+                      return;
+                  }
                   TextView splash = new TextView(this);
                   splash.setText("Bay Video Converter\n\nCreated by Rupom");
                   splash.setTextSize(26);
+                  splash.setTypeface(Typeface.DEFAULT_BOLD);
+                  splash.setTextColor(0xFFFFFFFF);
+                  splash.setBackgroundColor(ACCENT);
                   splash.setGravity(Gravity.CENTER);
-                  splash.setAlpha(0f);
-                  splash.setScaleX(0.7f);
-                  splash.setScaleY(0.7f);
                   setContentView(splash);
-                  splash.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(1200).start();
+                  splash.setAlpha(0f);
+                  splash.animate().alpha(1f).setDuration(1200).start();
                   handler.postDelayed(this::showMain, 2000);
+              }
+
+              private int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density);
               }
 
               private void showMain() {
                   if (isFinishing() || isDestroyed()) return;
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(40, 60, 40, 40);
-                  pick = button(root, "Select videos (max 10)");
-                  format = spinner(root, "File format", "3GP", "AVI");
-                  size = spinner(root, "Resolution", "320x240", "176x144");
-                  start = button(root, "Convert");
-                  cancel = button(root, "Cancel");
-                  info = new TextView(this);
-                  info.setText("No videos selected");
-                  root.addView(info);
+                  root.setPadding(dp(16), dp(24), dp(16), dp(24));
+
+                  TextView title = text(root, "Bay Video Converter", 24);
+                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  Button settings = button(root, "Settings (theme)", false);
+                  settings.setOnClickListener(v -> new AlertDialog.Builder(this)
+                          .setTitle("Theme")
+                          .setSingleChoiceItems(new String[]{"Phone setting", "Light", "Dark"},
+                                  prefs.getInt("theme", 0), (d, which) -> {
+                                      prefs.edit().putInt("theme", which).apply();
+                                      d.dismiss();
+                                      saveOptions();
+                                      recreate();
+                                  }).show());
+
+                  LinearLayout videoCard = card(root);
+                  pick = button(videoCard, "Select videos (max 10)", true);
+                  files = text(videoCard, "", 14);
+
+                  LinearLayout options = card(root);
+                  format = spinner(options, "File format", "format", 0, "3GP", "AVI");
+                  size = spinner(options, "Resolution", "size", 0, "320x240", "176x144");
+                  TextView fpsText = text(options, "", 15);
+                  fps = new SeekBar(this);
+                  fps.setMax(45);
+                  fps.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      public void onProgressChanged(SeekBar bar, int p, boolean user) {
+                          fpsText.setText("FPS: " + (p + 15));
+                      }
+                      public void onStartTrackingTouch(SeekBar bar) { }
+                      public void onStopTrackingTouch(SeekBar bar) { }
+                  });
+                  options.addView(fps);
+                  int savedFps = prefs.getInt("fps", 15);
+                  fps.setProgress(savedFps - 15);
+                  fpsText.setText("FPS: " + savedFps);
+
+                  int max = Runtime.getRuntime().availableProcessors();
+                  String[] list = new String[max];
+                  for (int i = 0; i < max; i++) list[i] = String.valueOf(i + 1);
+                  cores = spinner(options, "CPU cores", "cores", max - 1, list);
+
+                  split = new Switch(this);
+                  split.setText("Split into parts (optional)");
+                  split.setChecked(prefs.getBoolean("split", false));
+                  split.setPadding(0, dp(12), 0, dp(8));
+                  options.addView(split);
+                  minutes = spinner(options, "Part length (minutes)", "minutes", 0, "5", "10", "15");
+
+                  LinearLayout work = card(root);
+                  currentText = text(work, "Current video: 0%", 15);
+                  current = bar(work);
+                  totalText = text(work, "Total: 0%", 15);
+                  total = bar(work);
+                  status = text(work, "", 14);
+
+                  start = button(root, "Convert", true);
+                  cancel = button(root, "Cancel", false);
+
                   ScrollView scroll = new ScrollView(this);
+                  scroll.setBackgroundColor(dark ? 0xFF0F1117 : 0xFFF2F3F8);
                   scroll.addView(root);
                   setContentView(scroll);
+                  showFiles();
 
                   pick.setOnClickListener(v -> {
                       Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -147,52 +232,146 @@ jobs:
                   });
                   start.setOnClickListener(v -> {
                       if (uris.isEmpty()) {
-                          info.setText("Select videos first");
+                          status.setText("Select videos first");
                           return;
                       }
+                      saveOptions();
+                      ConvertService.reset();
                       ConvertService.running = true;
                       Intent i = new Intent(this, ConvertService.class);
                       i.putParcelableArrayListExtra("uris", uris);
-                      i.putExtra("format", (String) format.getSelectedItem());
+                      i.putStringArrayListExtra("names", names);
+                      i.putExtra("avi", format.getSelectedItemPosition() == 1);
                       i.putExtra("size", (String) size.getSelectedItem());
+                      i.putExtra("fps", fps.getProgress() + 15);
+                      i.putExtra("cores", cores.getSelectedItemPosition() + 1);
+                      i.putExtra("part", split.isChecked()
+                              ? Integer.parseInt((String) minutes.getSelectedItem()) * 60 : 0);
                       startForegroundService(i);
                   });
                   cancel.setOnClickListener(v -> ConvertService.cancel());
                   if (Build.VERSION.SDK_INT >= 33) {
                       requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
                   }
+                  update();
               }
 
-              private Button button(LinearLayout parent, String text) {
+              private void saveOptions() {
+                  if (fps == null) return;
+                  prefs.edit()
+                          .putInt("format", format.getSelectedItemPosition())
+                          .putInt("size", size.getSelectedItemPosition())
+                          .putInt("cores", cores.getSelectedItemPosition())
+                          .putInt("minutes", minutes.getSelectedItemPosition())
+                          .putInt("fps", fps.getProgress() + 15)
+                          .putBoolean("split", split.isChecked())
+                          .apply();
+              }
+
+              private void update() {
+                  if (status == null) return;
+                  boolean busy = ConvertService.running;
+                  pick.setEnabled(!busy);
+                  start.setEnabled(!busy);
+                  cancel.setEnabled(busy);
+                  minutes.setEnabled(split.isChecked());
+                  current.setProgress(ConvertService.current);
+                  total.setProgress(ConvertService.total);
+                  currentText.setText("Current video: " + ConvertService.current + "%");
+                  totalText.setText("Total: " + ConvertService.total + "%");
+                  if (busy || !ConvertService.report.isEmpty()) status.setText(ConvertService.report);
+              }
+
+              private LinearLayout card(LinearLayout parent) {
+                  LinearLayout c = new LinearLayout(this);
+                  c.setOrientation(LinearLayout.VERTICAL);
+                  c.setPadding(dp(16), dp(12), dp(16), dp(12));
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(dark ? 0xFF1B1E27 : 0xFFFFFFFF);
+                  bg.setCornerRadius(dp(16));
+                  c.setBackground(bg);
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+                  p.topMargin = dp(12);
+                  parent.addView(c, p);
+                  return c;
+              }
+
+              private TextView text(LinearLayout parent, String value, int sp) {
+                  TextView t = new TextView(this);
+                  t.setText(value);
+                  t.setTextSize(sp);
+                  t.setPadding(0, dp(6), 0, dp(4));
+                  parent.addView(t);
+                  return t;
+              }
+
+              private Button button(LinearLayout parent, String value, boolean main) {
                   Button b = new Button(this);
-                  b.setText(text);
-                  parent.addView(b);
+                  b.setText(value);
+                  b.setAllCaps(false);
+                  if (main) {
+                      b.setBackgroundTintList(ColorStateList.valueOf(ACCENT));
+                      b.setTextColor(0xFFFFFFFF);
+                  }
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(52));
+                  p.topMargin = dp(8);
+                  parent.addView(b, p);
                   return b;
               }
 
-              private Spinner spinner(LinearLayout parent, String label, String... items) {
-                  TextView t = new TextView(this);
-                  t.setText(label);
-                  parent.addView(t);
+              private ProgressBar bar(LinearLayout parent) {
+                  ProgressBar p = new ProgressBar(this, null,
+                          android.R.attr.progressBarStyleHorizontal);
+                  p.setMax(100);
+                  p.setProgressTintList(ColorStateList.valueOf(ACCENT));
+                  p.setScaleY(2f);
+                  parent.addView(p, new LinearLayout.LayoutParams(-1, dp(20)));
+                  return p;
+              }
+
+              private Spinner spinner(LinearLayout parent, String label, String key,
+                      int fallback, String... items) {
+                  text(parent, label, 15);
                   Spinner s = new Spinner(this);
                   s.setAdapter(new ArrayAdapter<>(this,
                           android.R.layout.simple_spinner_dropdown_item, items));
+                  s.setSelection(Math.min(prefs.getInt(key, fallback), items.length - 1));
                   parent.addView(s);
                   return s;
               }
 
+              private void showFiles() {
+                  if (files == null) return;
+                  StringBuilder b = new StringBuilder(names.size() + " video(s) selected");
+                  for (String n : names) b.append("\n- ").append(n);
+                  files.setText(b);
+              }
+
               @Override
               protected void onActivityResult(int request, int result, Intent data) {
-                  if (result != RESULT_OK || data == null || info == null) return;
+                  if (result != RESULT_OK || data == null || ConvertService.running) return;
                   uris.clear();
+                  names.clear();
                   ClipData clip = data.getClipData();
                   int count = clip != null ? clip.getItemCount() : 1;
                   for (int i = 0; i < count && i < 10; i++) {
-                      uris.add(clip != null ? clip.getItemAt(i).getUri() : data.getData());
+                      Uri uri = clip != null ? clip.getItemAt(i).getUri() : data.getData();
+                      uris.add(uri);
+                      names.add(nameOf(uri));
                   }
-                  ConvertService.report = "";
-                  info.setText(uris.size() + " video(s) selected"
-                          + (count > 10 ? " (only first 10)" : ""));
+                  ConvertService.reset();
+                  showFiles();
+                  if (status != null) status.setText(count > 10 ? "Only first 10 added" : "");
+              }
+
+              private String nameOf(Uri uri) {
+                  try (Cursor c = getContentResolver().query(uri,
+                          new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                      if (c != null && c.moveToFirst() && c.getString(0) != null) {
+                          return c.getString(0);
+                      }
+                  } catch (Exception ignored) { }
+                  return "video";
               }
 
               @Override
@@ -203,6 +382,7 @@ jobs:
 
               @Override
               protected void onStop() {
+                  saveOptions();
                   handler.removeCallbacks(refresh);
                   super.onStop();
               }
@@ -216,6 +396,7 @@ jobs:
           import android.app.*;
           import android.content.ContentValues;
           import android.content.Intent;
+          import android.media.MediaMetadataRetriever;
           import android.net.Uri;
           import android.os.IBinder;
           import android.os.PowerManager;
@@ -226,8 +407,15 @@ jobs:
           public class ConvertService extends Service {
               static volatile boolean running;
               static volatile String report = "";
+              static volatile int current, total;
               private static volatile boolean cancelled;
               private static volatile Process process;
+
+              static void reset() {
+                  report = "";
+                  current = 0;
+                  total = 0;
+              }
 
               static void cancel() {
                   cancelled = true;
@@ -247,12 +435,17 @@ jobs:
                           .setSmallIcon(android.R.drawable.stat_sys_download)
                           .setContentTitle("Converting videos").build());
                   if (intent == null) {
+                      running = false;
                       stopSelf();
                       return START_NOT_STICKY;
                   }
                   ArrayList<Uri> uris = intent.getParcelableArrayListExtra("uris");
-                  boolean avi = "AVI".equals(intent.getStringExtra("format"));
+                  ArrayList<String> names = new ArrayList<>(intent.getStringArrayListExtra("names"));
+                  boolean avi = intent.getBooleanExtra("avi", false);
                   String size = intent.getStringExtra("size");
+                  int fps = intent.getIntExtra("fps", 15);
+                  int cores = intent.getIntExtra("cores", 1);
+                  int part = intent.getIntExtra("part", 0);
                   cancelled = false;
                   running = true;
 
@@ -261,15 +454,20 @@ jobs:
                               .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bay:convert");
                       lock.acquire(6 * 60 * 60 * 1000L);
                       StringBuilder done = new StringBuilder();
-                      for (int i = 0; i < uris.size() && !cancelled; i++) {
-                          String head = "Video " + (i + 1) + "/" + uris.size();
-                          report = done + head + ": converting...";
+                      int count = uris.size();
+                      for (int i = 0; i < count && !cancelled; i++) {
+                          String name = names.get(i);
+                          current = 0;
+                          report = done + name + ": preparing...";
                           try {
-                              convert(uris.get(i), i + 1, avi, size, done + head);
-                              done.append(head).append(": done\n");
+                              convert(uris.get(i), name, i, count, avi, size, fps, cores, part,
+                                      done.toString());
+                              current = 100;
+                              done.append(name).append(": done\n");
                           } catch (Exception e) {
-                              done.append(head).append(": failed ").append(e.getMessage()).append('\n');
+                              done.append(name).append(": failed ").append(e.getMessage()).append('\n');
                           }
+                          total = (i + 1) * 100 / count;
                       }
                       report = done + (cancelled ? "Cancelled" : "Finished. Folder: Movies/BayConverter");
                       if (lock.isHeld()) lock.release();
@@ -280,26 +478,38 @@ jobs:
                   return START_NOT_STICKY;
               }
 
-              private void convert(Uri uri, int number, boolean avi, String size, String head)
-                      throws Exception {
+              private void convert(Uri uri, String name, int index, int count, boolean avi,
+                      String size, int fps, int cores, int part, String done) throws Exception {
                   String ext = avi ? ".avi" : ".3gp";
-                  File in = new File(getCacheDir(), "input.tmp");
-                  File out = new File(getCacheDir(), "output" + ext);
+                  int dot = name.lastIndexOf('.');
+                  String base = (dot > 0 ? name.substring(0, dot) : name)
+                          .replaceAll("[\\\\/:*?\"<>|]", "_");
+                  File dir = new File(getCacheDir(), "work");
+                  dir.mkdirs();
+                  clear(dir);
+                  File in = new File(dir, "input.tmp");
                   try {
                       try (InputStream a = getContentResolver().openInputStream(uri);
                            OutputStream b = new FileOutputStream(in)) {
                           copy(a, b);
                       }
+                      long duration = durationUs(in);
                       String wh = size.replace('x', ':');
+                      String threads = String.valueOf(cores);
+                      int bitrate = (size.startsWith("320") ? 300 : 150);
+                      if (fps > 15) bitrate += bitrate * (fps - 15) / 45;
                       List<String> c = new ArrayList<>(Arrays.asList(
                               getApplicationInfo().nativeLibraryDir + "/libffmpeg.so",
                               "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1",
+                              "-filter_threads", threads, "-threads", threads,
                               "-i", in.getAbsolutePath(), "-map", "0:v:0", "-map", "0:a:0?",
-                              "-vf", "scale=" + wh + ":force_original_aspect_ratio=decrease"
-                                      + ":force_divisible_by=2,pad=" + wh
+                              "-vf", "fps=" + fps + ",scale=" + wh
+                                      + ":force_original_aspect_ratio=decrease"
+                                      + ":force_divisible_by=2:flags=fast_bilinear,pad=" + wh
                                       + ":(ow-iw)/2:(oh-ih)/2,setsar=1",
-                              "-r", "15", "-pix_fmt", "yuv420p", "-c:v", "mpeg4", "-bf", "0",
-                              "-g", "30", "-b:v", size.startsWith("320") ? "300k" : "150k"));
+                              "-pix_fmt", "yuv420p", "-c:v", "mpeg4", "-threads", threads,
+                              "-bf", "0", "-g", String.valueOf(fps * 2),
+                              "-b:v", bitrate + "k"));
                       if (avi) {
                           c.addAll(Arrays.asList("-vtag", "XVID", "-c:a", "libmp3lame",
                                   "-ar", "22050", "-ac", "1", "-b:a", "64k"));
@@ -307,29 +517,73 @@ jobs:
                           c.addAll(Arrays.asList("-c:a", "libopencore_amrnb",
                                   "-ar", "8000", "-ac", "1", "-b:a", "12.2k"));
                       }
-                      c.add(out.getAbsolutePath());
+                      boolean parts = part > 0 && (duration == 0 || duration > part * 1000000L);
+                      if (parts) {
+                          c.addAll(Arrays.asList(
+                                  "-force_key_frames", "expr:gte(t,n_forced*" + part + ")",
+                                  "-f", "segment", "-segment_time", String.valueOf(part),
+                                  "-segment_time_delta", "0.1",
+                                  "-segment_start_number", "1", "-reset_timestamps", "1",
+                                  "-segment_format", avi ? "avi" : "3gp",
+                                  new File(dir, "out%03d" + ext).getAbsolutePath()));
+                      } else {
+                          c.add(new File(dir, "out" + ext).getAbsolutePath());
+                      }
 
+                      if (cancelled) throw new IOException("cancelled");
                       Process p = new ProcessBuilder(c).redirectErrorStream(true).start();
                       process = p;
+                      if (cancelled) p.destroy();
                       String error = "";
+                      report = done + name + ": converting...";
                       try (BufferedReader r = new BufferedReader(
                               new InputStreamReader(p.getInputStream()))) {
                           String line;
                           while ((line = r.readLine()) != null) {
-                              if (line.startsWith("out_time=")) {
-                                  report = head + ": converted up to " + line.substring(9);
+                              if (line.startsWith("out_time_us=")) {
+                                  try {
+                                      long t = Long.parseLong(line.substring(12));
+                                      if (duration > 0) {
+                                          current = (int) Math.max(0, Math.min(99, t * 100 / duration));
+                                          total = (index * 100 + current) / count;
+                                      }
+                                  } catch (NumberFormatException ignored) { }
                               } else if (!line.matches("^[a-z0-9_]+=.*")) {
                                   error = line;
                               }
                           }
                       }
                       if (p.waitFor() != 0 || cancelled) throw new IOException(error);
-                      save(out, "bay_" + System.currentTimeMillis() + "_" + number + ext,
-                              avi ? "video/avi" : "video/3gpp");
+
+                      report = done + name + ": saving...";
+                      File[] results = dir.listFiles((d, n) -> n.startsWith("out"));
+                      if (results == null || results.length == 0) throw new IOException("no output");
+                      Arrays.sort(results);
+                      for (int i = 0; i < results.length; i++) {
+                          String saved = results.length > 1 ? base + "_part" + (i + 1) : base;
+                          save(results[i], saved + ext, avi ? "video/avi" : "video/3gpp");
+                      }
                   } finally {
                       process = null;
-                      in.delete();
-                      out.delete();
+                      clear(dir);
+                  }
+              }
+
+              private static void clear(File dir) {
+                  File[] old = dir.listFiles();
+                  if (old != null) for (File f : old) f.delete();
+              }
+
+              private static long durationUs(File file) {
+                  MediaMetadataRetriever m = new MediaMetadataRetriever();
+                  try {
+                      m.setDataSource(file.getAbsolutePath());
+                      return Long.parseLong(m.extractMetadata(
+                              MediaMetadataRetriever.METADATA_KEY_DURATION)) * 1000;
+                  } catch (Exception e) {
+                      return 0;
+                  } finally {
+                      try { m.release(); } catch (Exception ignored) { }
                   }
               }
 
@@ -350,11 +604,21 @@ jobs:
               private static void copy(InputStream in, OutputStream out) throws IOException {
                   byte[] buffer = new byte[65536];
                   int n;
-                  while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                  while ((n = in.read(buffer)) != -1) {
+                      if (cancelled) throw new IOException("cancelled");
+                      out.write(buffer, 0, n);
+                  }
               }
           }
           EOF
+      - name: Cache FFmpeg
+        id: ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs
+          key: ffmpeg-v1
       - name: Build FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
         run: |
           ROOT="$PWD"
           TOOL="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
