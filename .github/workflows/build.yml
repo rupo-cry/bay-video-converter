@@ -37,8 +37,8 @@ jobs:
                   applicationId 'com.rupom.bayconverter'
                   minSdk 33
                   targetSdk 34
-                  versionCode 3
-                  versionName '3.0'
+                  versionCode 4
+                  versionName '3.1'
                   ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
               }
               compileOptions {
@@ -93,7 +93,7 @@ jobs:
           final class Fx {
               static float time, tx, ty, sx, sy, scroll, bgX, bgY, light;
               static float resW = 1080f, resH = 2400f;
-              static int mode; // 0 full, 1 converting (fewer frames), 2 reduced
+              static int mode; // 0 full effects, 2 frozen (reduced effects or converting)
               static boolean dirty = true;
               static final ArrayList<View> views = new ArrayList<>();
               private static float ptx, pty;
@@ -130,20 +130,23 @@ jobs:
 
               float2 c1 = float2(aspect * 1.25 + t.x * 0.15, 0.32 + t.y * 0.08);
               float2 c2 = float2(aspect * -0.45 - t.x * 0.12, 0.70 + t.y * 0.09);
-              float r1 = 0.52 + 0.02 * sin(tm);
-              float a1 = ring(q, c1, r1, 0.010);
-              float a2 = ring(q, c2, 0.62, 0.014);
-              float a3 = ring(q, c1, r1, 0.12);
-              float a4 = ring(q, c2, 0.62, 0.15);
+              float d1 = length(q - c1) - (0.52 + 0.02 * sin(tm));
+              float d2 = length(q - c2) - 0.62;
+              float d1s = d1 * d1;
+              float d2s = d2 * d2;
+              float a1 = exp(-d1s * 10000.0);
+              float a2 = exp(-d2s * 5100.0);
+              float a3 = exp(-d1s * 69.0);
+              float a4 = exp(-d2s * 44.0);
 
               float glow = clamp(b1 * 0.9 + b2 * 0.7 + b3 * 0.85 + b4 * 0.6, 0.0, 1.4);
               float arcs = clamp(a1 * 0.8 + a2 * 0.55, 0.0, 1.0);
               float soft = clamp(a3 * 0.35 + a4 * 0.3, 0.0, 1.0);
 
-              float3 dk = mix(float3(0.006, 0.014, 0.05), float3(0.01, 0.05, 0.17), gy);
-              dk += float3(0.04, 0.28, 1.0) * glow * 0.75;
-              dk += float3(0.10, 0.30, 0.90) * soft * 0.35;
-              dk += float3(0.45, 0.72, 1.0) * arcs * 0.75;
+              float3 dk = mix(float3(0.003, 0.008, 0.030), float3(0.006, 0.030, 0.110), gy);
+              dk += float3(0.02, 0.15, 0.60) * glow * 0.62;
+              dk += float3(0.05, 0.18, 0.58) * soft * 0.28;
+              dk += float3(0.28, 0.52, 0.92) * arcs * 0.50;
 
               float3 br = mix(float3(0.92, 0.95, 1.0), float3(0.80, 0.88, 1.0), gy);
               br = mix(br, float3(0.38, 0.60, 1.0), clamp(glow, 0.0, 1.0) * 0.55);
@@ -194,17 +197,15 @@ jobs:
               float lens = exp(-inside / 10.0);
               float2 wp = fc + origin - n * lens * depth;
 
-              float3 col = bgc(wp) * 0.36;
-              col += bgc(wp + float2(16.0, 0.0)) * 0.16;
-              col += bgc(wp - float2(16.0, 0.0)) * 0.16;
-              col += bgc(wp + float2(0.0, 16.0)) * 0.16;
-              col += bgc(wp - float2(0.0, 16.0)) * 0.16;
-
-              float3 disp = float3(bgc(wp + n * lens * 5.0).r, col.g, bgc(wp - n * lens * 5.0).b);
-              col = mix(col, disp, clamp(lens, 0.0, 1.0) * 0.5);
+              float2 o = float2(18.0, 12.0);
+              float3 col = bgc(wp) * 0.5 + bgc(wp + o) * 0.25 + bgc(wp - o) * 0.25;
+              if (lens > 0.12) {
+                  float3 disp = float3(bgc(wp + n * lens * 5.0).r, col.g, bgc(wp - n * lens * 5.0).b);
+                  col = mix(col, disp, clamp(lens, 0.0, 1.0) * 0.5);
+              }
 
               float3 white = float3(1.0, 1.0, 1.0);
-              float3 darkGlass = col * 1.15 + float3(0.02, 0.05, 0.10);
+              float3 darkGlass = col * 1.25 + float3(0.02, 0.05, 0.12);
               float3 lightGlass = mix(col, white, 0.55);
               float3 g = mix(darkGlass, lightGlass, light);
               g += (1.0 - fc.y / size.y) * 0.05 * (1.0 - 0.5 * light);
@@ -244,30 +245,32 @@ jobs:
                   s.setFloatUniform("light", light);
               }
 
-              static void step(float dt) {
+              // returns true while the UI needs frames at full speed
+              static boolean step(float dt) {
                   frame++;
                   float k = Math.min(1f, dt * 7f);
                   float targetX = mode == 2 ? 0f : sx;
                   float targetY = mode == 2 ? 0f : sy;
                   tx += (targetX - tx) * k;
                   ty += (targetY - ty) * k;
-                  boolean moved = Math.abs(tx - ptx) > 0.0004f || Math.abs(ty - pty) > 0.0004f;
-                  ptx = tx;
-                  pty = ty;
+                  boolean moved = Math.abs(tx - ptx) > 0.0015f || Math.abs(ty - pty) > 0.0015f;
+                  if (moved) {
+                      ptx = tx;
+                      pty = ty;
+                  }
                   if (mode != 2) time += dt;
                   boolean pressing = false;
                   for (int i = 0; i < views.size(); i++) {
                       View v = views.get(i);
                       if (v instanceof GlassPanel && ((GlassPanel) v).stepPress(dt)) pressing = true;
                   }
-                  boolean redraw;
-                  if (mode == 0) redraw = true;
-                  else if (mode == 1) redraw = dirty || moved || pressing || frame % 3 == 0;
-                  else redraw = dirty || moved || pressing;
+                  boolean redraw = dirty || moved || pressing;
+                  if (!redraw && mode == 0 && frame % 6 == 0) redraw = true;
                   if (redraw) {
                       dirty = false;
                       for (int i = 0; i < views.size(); i++) views.get(i).invalidate();
                   }
+                  return mode == 0 || redraw;
               }
           }
           EOF
@@ -771,6 +774,7 @@ jobs:
           package com.rupom.bayconverter;
 
           import android.Manifest;
+          import android.animation.ValueAnimator;
           import android.app.Activity;
           import android.app.Dialog;
           import android.content.ClipData;
@@ -784,6 +788,8 @@ jobs:
           import android.graphics.Color;
           import android.graphics.Insets;
           import android.graphics.Outline;
+          import android.graphics.RenderEffect;
+          import android.graphics.Shader;
           import android.graphics.Typeface;
           import android.graphics.drawable.ColorDrawable;
           import android.graphics.drawable.GradientDrawable;
@@ -801,6 +807,7 @@ jobs:
           import android.provider.OpenableColumns;
           import android.text.TextUtils;
           import android.view.Choreographer;
+          import android.view.Display;
           import android.view.Gravity;
           import android.view.MotionEvent;
           import android.view.View;
@@ -810,6 +817,7 @@ jobs:
           import android.view.Window;
           import android.view.WindowInsets;
           import android.view.WindowInsetsController;
+          import android.view.WindowManager;
           import android.widget.FrameLayout;
           import android.widget.ImageView;
           import android.widget.LinearLayout;
@@ -817,6 +825,7 @@ jobs:
           import android.widget.SeekBar;
           import android.widget.Switch;
           import android.widget.TextView;
+          import android.widget.Toast;
           import java.util.ArrayList;
           import java.util.Locale;
           import java.util.function.IntConsumer;
@@ -842,13 +851,26 @@ jobs:
               private ScrollView scroll;
               private LinearLayout content;
               private final ArrayList<GlassPanel> cards = new ArrayList<>();
-              private GlassPanel selectCard, filesCard, convertBtn, cancelBtn;
+              private GlassPanel selectCard, filesCard, convertBtn, popup, popBtn;
               private LinearLayout formatRow, sizeRow, coresRow, splitRow, minutesRow;
               private TextView formatVal, sizeVal, coresVal, minutesVal, fpsLabel, fpsVal;
               private TextView curText, totText, statusText;
               private GlassBar curBar, totBar;
               private SeekBar fpsSeek;
               private Switch splitSwitch;
+
+              private FrameLayout base, overlay;
+              private TextView popTitle, popBtnText;
+              private boolean popupShown, popupDone;
+
+              private final ArrayList<Integer> rates = new ArrayList<>();
+              private Display.Mode baseMode;
+              private Display.Mode[] modes;
+              private int curHz = 60;
+              private int grace;
+              private boolean autoHz = true;
+              private float dtSum;
+              private int dtCount;
 
               private SensorManager sensors;
               private boolean sensorsOn, rotationSensor, haveBase;
@@ -868,8 +890,24 @@ jobs:
                       frames++;
                       if (frames % 5 == 0) updateUi();
                       applyScrollFx();
-                      Fx.step(dt);
-                      if (ticking) Choreographer.getInstance().postFrameCallback(this);
+                      boolean active = Fx.step(dt);
+                      if (autoHz && curHz > 60 && Fx.mode == 0) {
+                          if (grace > 0) {
+                              grace--;
+                          } else {
+                              dtSum += dt;
+                              dtCount++;
+                              if (dtCount >= 90) {
+                                  if (dtSum / dtCount > 1.4f / curHz) stepDown();
+                                  dtSum = 0f;
+                                  dtCount = 0;
+                              }
+                          }
+                      }
+                      if (ticking) {
+                          if (active) Choreographer.getInstance().postFrameCallback(this);
+                          else Choreographer.getInstance().postFrameCallbackDelayed(this, 40);
+                      }
                   }
               };
 
@@ -892,6 +930,8 @@ jobs:
                   w.setStatusBarColor(Color.TRANSPARENT);
                   w.setNavigationBarColor(Color.TRANSPARENT);
                   w.setNavigationBarContrastEnforced(false);
+                  detectRates();
+                  applyRefresh();
                   if (splashDone) {
                       showMain();
                   } else {
@@ -996,6 +1036,7 @@ jobs:
                   FrameLayout f = new FrameLayout(this);
                   f.addView(new BackgroundView(this), new FrameLayout.LayoutParams(-1, -1));
                   GlassPanel card = panel(36);
+                  if (!light) card.setTint(0.01f, 0.05f, 0.18f, 0.35f);
                   card.setGravity(Gravity.CENTER_HORIZONTAL);
                   card.setPadding(dp(36), dp(30), dp(36), dp(30));
                   card.addView(new IconView(this, IconView.PLAYORBIT).color(cMain()),
@@ -1021,14 +1062,16 @@ jobs:
                   cards.clear();
 
                   FrameLayout frame = new FrameLayout(this);
-                  frame.addView(new BackgroundView(this), new FrameLayout.LayoutParams(-1, -1));
+                  base = new FrameLayout(this);
+                  frame.addView(base, new FrameLayout.LayoutParams(-1, -1));
+                  base.addView(new BackgroundView(this), new FrameLayout.LayoutParams(-1, -1));
                   scroll = new ScrollView(this);
                   scroll.setVerticalScrollBarEnabled(false);
                   content = new LinearLayout(this);
                   content.setOrientation(LinearLayout.VERTICAL);
                   content.setPadding(dp(14), dp(44), dp(14), dp(24));
                   scroll.addView(content, new FrameLayout.LayoutParams(-1, -2));
-                  frame.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+                  base.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
                   scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> Fx.dirty = true);
                   frame.setOnApplyWindowInsetsListener((v, insets) -> {
                       Insets i = insets.getInsets(WindowInsets.Type.systemBars());
@@ -1040,8 +1083,8 @@ jobs:
                   buildSelectCard();
                   buildFilesCard();
                   buildSettingsCard();
-                  buildProgressCard();
                   buildButtons();
+                  buildOverlay(frame);
 
                   setContentView(frame);
                   frame.requestApplyInsets();
@@ -1049,6 +1092,8 @@ jobs:
                   refreshValues();
                   refreshFiles();
                   for (int i = 0; i < cards.size(); i++) cards.get(i).playEntry(i * 90L);
+                  grace = 240;
+                  if (busy()) openPopup(false);
                   if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                           != PackageManager.PERMISSION_GRANTED) {
                       requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
@@ -1253,32 +1298,52 @@ jobs:
                   addCard(content, card, 12);
               }
 
-              private void buildProgressCard() {
-                  GlassPanel card = panel(28);
-                  card.setOrientation(LinearLayout.HORIZONTAL);
-                  card.setPadding(dp(14), dp(14), dp(14), dp(14));
-                  FrameLayout t = new FrameLayout(this);
-                  t.setBackground(shape(0xFF1B5FE8, 0x55FFFFFF, 16));
-                  t.addView(new IconView(this, IconView.PLAY).color(0xFFFFFFFF),
-                          new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
-                  card.addView(t, lp(dp(54), dp(54)));
+              private void buildOverlay(FrameLayout frame) {
+                  overlay = new FrameLayout(this);
+                  overlay.setBackgroundColor(light ? 0x33000000 : 0x73000000);
+                  overlay.setClickable(true);
+                  overlay.setVisibility(View.GONE);
 
-                  LinearLayout col = new LinearLayout(this);
-                  col.setOrientation(LinearLayout.VERTICAL);
+                  popup = panel(34);
+                  popup.setPadding(dp(22), dp(22), dp(22), dp(20));
+                  if (!light) popup.setTint(0.01f, 0.05f, 0.18f, 0.30f);
+
+                  LinearLayout title = new LinearLayout(this);
+                  title.setOrientation(LinearLayout.HORIZONTAL);
+                  title.setGravity(Gravity.CENTER_VERTICAL);
+                  title.addView(new IconView(this, IconView.SYNC).color(cMain()), lp(dp(28), dp(28)));
+                  popTitle = tv("Converting videos", 21, true, cMain());
+                  title.addView(popTitle, lpm(-2, -2, dp(12), 0, 0, 0));
+                  popup.addView(title, lpm(-1, -2, 0, 0, 0, dp(18)));
+
                   curText = tv("Current video: 0%", 15, true, cMain());
                   curBar = new GlassBar(this);
                   totText = tv("Total: 0%", 15, true, cMain());
                   totBar = new GlassBar(this);
                   statusText = tv("", 13, false, cSub());
                   statusText.setVisibility(View.GONE);
-                  col.addView(curText);
-                  col.addView(curBar, lpm(-1, dp(9), 0, dp(7), 0, 0));
-                  col.addView(totText, lpm(-2, -2, 0, dp(12), 0, 0));
-                  col.addView(totBar, lpm(-1, dp(9), 0, dp(7), 0, 0));
-                  col.addView(statusText, lpm(-1, -2, 0, dp(10), 0, 0));
-                  card.addView(col, lpm(0, -2, dp(14), 0, 0, 0));
-                  ((LinearLayout.LayoutParams) col.getLayoutParams()).weight = 1f;
-                  addCard(content, card, 12);
+                  popup.addView(curText);
+                  popup.addView(curBar, lpm(-1, dp(10), 0, dp(8), 0, 0));
+                  popup.addView(totText, lpm(-2, -2, 0, dp(16), 0, 0));
+                  popup.addView(totBar, lpm(-1, dp(10), 0, dp(8), 0, 0));
+                  popup.addView(statusText, lpm(-1, -2, 0, dp(14), 0, 0));
+
+                  popBtn = panel(26);
+                  popBtn.setOrientation(LinearLayout.HORIZONTAL);
+                  popBtn.setGravity(Gravity.CENTER);
+                  popBtn.setClickable(true);
+                  popBtnText = tv("Cancel", 18, true, cMain());
+                  popBtn.addView(popBtnText);
+                  popBtn.setOnClickListener(v -> {
+                      if (ConvertService.running) ConvertService.cancel();
+                      else closePopup();
+                  });
+                  popup.addView(popBtn, lpm(-1, dp(52), 0, dp(20), 0, 0));
+
+                  FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+                  params.setMargins(dp(24), 0, dp(24), 0);
+                  overlay.addView(popup, params);
+                  frame.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
               }
 
               private void buildButtons() {
@@ -1293,17 +1358,6 @@ jobs:
                   content.addView(convertBtn, lpm(-1, dp(68), 0, dp(14), 0, 0));
                   cards.add(convertBtn);
 
-                  cancelBtn = panel(28);
-                  cancelBtn.setOrientation(LinearLayout.HORIZONTAL);
-                  cancelBtn.setGravity(Gravity.CENTER);
-                  cancelBtn.setClickable(true);
-                  cancelBtn.addView(new IconView(this, IconView.CLOSE).color(cMain()), lp(dp(22), dp(22)));
-                  cancelBtn.addView(tv("Cancel", 18, true, cMain()), lpm(-2, -2, dp(10), 0, 0, 0));
-                  cancelBtn.setOnClickListener(v -> {
-                      if (ConvertService.running) ConvertService.cancel();
-                  });
-                  content.addView(cancelBtn, lpm(-1, dp(56), 0, dp(10), 0, 0));
-                  cards.add(cancelBtn);
               }
 
               // ---------------------------------------------------------------- state
@@ -1337,12 +1391,15 @@ jobs:
               private void updateUi() {
                   if (curBar == null) return;
                   boolean busy = ConvertService.running;
-                  Fx.mode = prefs.getBoolean("reduce", false) ? 2 : (busy ? 1 : 0);
+                  Fx.mode = (prefs.getBoolean("reduce", false) || busy) ? 2 : 0;
+                  if (busy && !popupShown) openPopup(true);
+                  if (!busy && popupShown && !popupDone) popupFinished();
                   curBar.setValue(ConvertService.current);
                   totBar.setValue(ConvertService.total);
                   setIf(curText, "Current video: " + ConvertService.current + "%");
                   setIf(totText, "Total: " + ConvertService.total + "%");
                   String report = ConvertService.report;
+                  if (popupDone) report = report.replace("Finished", "").replace("Cancelled", "").trim();
                   if (report.isEmpty()) {
                       statusText.setVisibility(View.GONE);
                   } else {
@@ -1352,9 +1409,140 @@ jobs:
                   selectCard.setDim(busy ? 0.6f : 1f);
                   convertBtn.setDim(busy ? 0.5f : 1f);
                   convertBtn.setClickable(!busy);
-                  cancelBtn.setDim(busy ? 1f : 0.5f);
-                  cancelBtn.setClickable(busy);
                   updateSensors();
+              }
+
+              // ---------------------------------------------------------- popup / blur
+
+              private void setBlur(float r) {
+                  if (base == null) return;
+                  base.setRenderEffect(r < 0.5f ? null
+                          : RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP));
+              }
+
+              private void animateBlur(float from, float to) {
+                  ValueAnimator a = ValueAnimator.ofFloat(from, to);
+                  a.setDuration(350);
+                  a.addUpdateListener(v -> setBlur((float) v.getAnimatedValue()));
+                  a.start();
+              }
+
+              private void openPopup(boolean animate) {
+                  if (overlay == null) return;
+                  popupShown = true;
+                  popupDone = false;
+                  popTitle.setText("Converting videos");
+                  popBtnText.setText("Cancel");
+                  overlay.setVisibility(View.VISIBLE);
+                  if (animate) {
+                      overlay.setAlpha(0f);
+                      overlay.animate().alpha(1f).setDuration(300).start();
+                      popup.playEntry(0);
+                      animateBlur(0f, dp(10));
+                  } else {
+                      overlay.setAlpha(1f);
+                      setBlur(dp(10));
+                  }
+                  Fx.dirty = true;
+              }
+
+              private void popupFinished() {
+                  popupDone = true;
+                  popTitle.setText(ConvertService.report.contains("Cancelled") ? "Cancelled" : "Finished");
+                  popBtnText.setText("OK");
+                  Fx.dirty = true;
+              }
+
+              private void closePopup() {
+                  popupShown = false;
+                  popupDone = false;
+                  overlay.animate().alpha(0f).setDuration(250).withEndAction(() -> {
+                      if (!popupShown) overlay.setVisibility(View.GONE);
+                  }).start();
+                  animateBlur(dp(10), 0f);
+                  ConvertService.reset();
+                  Fx.dirty = true;
+              }
+
+              // ---------------------------------------------------------- refresh rate
+
+              private void detectRates() {
+                  rates.clear();
+                  try {
+                      Display d = getDisplay();
+                      if (d == null) return;
+                      baseMode = d.getMode();
+                      modes = d.getSupportedModes();
+                      int[] targets = {120, 90, 60};
+                      for (int t : targets) if (modeFor(t) != null) rates.add(t);
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              private Display.Mode modeFor(int hz) {
+                  if (modes == null || baseMode == null) return null;
+                  for (Display.Mode m : modes) {
+                      if (m.getPhysicalWidth() != baseMode.getPhysicalWidth()
+                              || m.getPhysicalHeight() != baseMode.getPhysicalHeight()) continue;
+                      if (Math.abs(m.getRefreshRate() - hz) < 1.5f) return m;
+                  }
+                  return null;
+              }
+
+              private void applyRefresh() {
+                  int pref = prefs.getInt("hz", 0);
+                  autoHz = pref == 0;
+                  int hz = pref;
+                  if (hz == 0 || !rates.contains(hz)) hz = rates.isEmpty() ? 60 : rates.get(0);
+                  setRate(hz);
+              }
+
+              private void setRate(int hz) {
+                  curHz = hz;
+                  try {
+                      Display.Mode m = modeFor(hz);
+                      WindowManager.LayoutParams p = getWindow().getAttributes();
+                      if (m != null) p.preferredDisplayModeId = m.getModeId();
+                      p.preferredRefreshRate = hz;
+                      getWindow().setAttributes(p);
+                  } catch (Throwable ignored) {
+                  }
+                  dtSum = 0f;
+                  dtCount = 0;
+                  grace = 180;
+              }
+
+              private void stepDown() {
+                  for (int r : rates) {
+                      if (r < curHz) {
+                          setRate(r);
+                          return;
+                      }
+                  }
+              }
+
+              private String hzText() {
+                  return prefs.getInt("hz", 0) == 0 ? "Auto (now " + curHz + " Hz)" : curHz + " Hz";
+              }
+
+              private void showRefreshChoice() {
+                  int n = rates.size() + 1;
+                  String[] labels = new String[n];
+                  int[] values = new int[n];
+                  labels[0] = "Auto";
+                  values[0] = 0;
+                  for (int i = 0; i < rates.size(); i++) {
+                      labels[i + 1] = rates.get(i) + " Hz";
+                      values[i + 1] = rates.get(i);
+                  }
+                  int pref = prefs.getInt("hz", 0);
+                  int cur = 0;
+                  for (int i = 0; i < n; i++) if (values[i] == pref) cur = i;
+                  showChoice("Refresh rate", labels, cur, i -> {
+                      prefs.edit().putInt("hz", values[i]).apply();
+                      applyRefresh();
+                      Toast.makeText(this, hzText(), Toast.LENGTH_SHORT).show();
+                  });
               }
 
               private void applyScrollFx() {
@@ -1419,9 +1607,8 @@ jobs:
                   }
                   ConvertService.reset();
                   refreshFiles();
-                  if (tooMany && statusText != null) {
-                      statusText.setVisibility(View.VISIBLE);
-                      statusText.setText("Only 10 videos can be added");
+                  if (tooMany) {
+                      Toast.makeText(this, "Only 10 videos can be added", Toast.LENGTH_SHORT).show();
                   }
               }
 
@@ -1571,8 +1758,7 @@ jobs:
               private void startConvert() {
                   if (busy()) return;
                   if (items.isEmpty()) {
-                      statusText.setVisibility(View.VISIBLE);
-                      statusText.setText("Select videos first");
+                      Toast.makeText(this, "Select videos first", Toast.LENGTH_SHORT).show();
                       return;
                   }
                   ArrayList<Uri> uris = new ArrayList<>();
@@ -1595,6 +1781,7 @@ jobs:
                   i.putExtra("part", splitSwitch.isChecked()
                           ? mins[Math.max(0, Math.min(2, prefs.getInt("minutes", 0)))] * 60 : 0);
                   startForegroundService(i);
+                  openPopup(true);
                   updateUi();
               }
 
@@ -1685,6 +1872,16 @@ jobs:
                   });
                   reduce.addView(sw);
                   panel.addView(reduce, lpm(-1, -2, 0, dp(10), 0, 0));
+                  LinearLayout hzRow = new LinearLayout(this);
+                  hzRow.setOrientation(LinearLayout.VERTICAL);
+                  hzRow.setPadding(dp(16), dp(12), dp(8), dp(4));
+                  hzRow.addView(tv("Refresh rate", 17, true, cMain()));
+                  hzRow.addView(tv(hzText(), 12, false, cSub()), lpm(-2, -2, 0, dp(3), 0, 0));
+                  hzRow.setOnClickListener(v -> {
+                      d.dismiss();
+                      showRefreshChoice();
+                  });
+                  panel.addView(hzRow, lpm(-1, -2, 0, dp(6), 0, 0));
                   d.show();
                   panel.playEntry(0);
               }
@@ -1692,7 +1889,7 @@ jobs:
               // ---------------------------------------------------------------- sensors
 
               private void updateSensors() {
-                  boolean want = !prefs.getBoolean("reduce", false);
+                  boolean want = !prefs.getBoolean("reduce", false) && !ConvertService.running;
                   if (want && !sensorsOn && ticking) startSensors();
                   if (!want && sensorsOn) stopSensors();
               }
@@ -1755,7 +1952,8 @@ jobs:
                   lastFrame = 0;
                   Choreographer.getInstance().removeFrameCallback(tick);
                   Choreographer.getInstance().postFrameCallback(tick);
-                  if (!prefs.getBoolean("reduce", false)) startSensors();
+                  if (!prefs.getBoolean("reduce", false) && !ConvertService.running) startSensors();
+                  if (!rates.isEmpty()) setRate(curHz);
                   Fx.dirty = true;
               }
 
