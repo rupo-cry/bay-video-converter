@@ -1,0 +1,2387 @@
+name: Build Lite APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/lite.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/rupom/bayconvertlite app/src/main/res/drawable app/src/main/res/values app/src/main/res/values-night app/src/main/res/mipmap-anydpi app/src/main/res/mipmap-anydpi-v33
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'BayConvertLite'
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.rupom.bayconvertlite'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.rupom.bayconvertlite'
+                  minSdk 31
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+                  ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              packaging { jniLibs { useLegacyPackaging true } }
+          }
+          EOF
+          cat > app/src/main/res/values/themes.xml <<'EOF'
+          <resources>
+              <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+                  <item name="android:windowSplashScreenBackground">#FDFBFF</item>
+              </style>
+          </resources>
+          EOF
+          cat > app/src/main/res/values-night/themes.xml <<'EOF'
+          <resources>
+              <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+                  <item name="android:windowSplashScreenBackground">#0F0F12</item>
+              </style>
+          </resources>
+          EOF
+          cat > app/src/main/res/drawable/ic_bg.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#D8E2FF" android:pathData="M0,0h108v108h-108z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/ic_fg.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#445E91"
+                  android:pathData="M54,54m-30,0a30,30 0 1,1 60,0a30,30 0 1,1 -60,0"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M46,40L71,54L46,68Z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/drawable/ic_mono.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#000000" android:fillType="evenOdd"
+                  android:pathData="M54,54m-30,0a30,30 0 1,1 60,0a30,30 0 1,1 -60,0M46,40L71,54L46,68Z"/>
+          </vector>
+          EOF
+          cat > app/src/main/res/mipmap-anydpi/ic_launcher.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_bg"/>
+              <foreground android:drawable="@drawable/ic_fg"/>
+          </adaptive-icon>
+          EOF
+          cat > app/src/main/res/mipmap-anydpi-v33/ic_launcher.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_bg"/>
+              <foreground android:drawable="@drawable/ic_fg"/>
+              <monochrome android:drawable="@drawable/ic_mono"/>
+          </adaptive-icon>
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <application android:label="Bay Convert Lite"
+                  android:icon="@mipmap/ic_launcher"
+                  android:theme="@style/AppTheme">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:screenOrientation="portrait">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".ConvertService" android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+              </application>
+          </manifest>
+          EOF
+      - name: Create sources
+        run: |
+          cat > app/src/main/java/com/rupom/bayconvertlite/Pal.java <<'EOF'
+          package com.rupom.bayconvertlite;
+
+          import android.content.Context;
+          import android.graphics.Color;
+
+          /** Material You (Pixel style) colors taken from the phone's wallpaper palette. */
+          final class Pal {
+              static int bg, card, dialog, primary, onPrimary, primC, onPrimC, secC, onSecC;
+              static int text, sub, outline, track;
+
+              private static int c(Context x, int id, int fallback) {
+                  try {
+                      return x.getColor(id);
+                  } catch (Throwable t) {
+                      return fallback;
+                  }
+              }
+
+              static int mix(int a, int b, float t) {
+                  return Color.argb(
+                          (int) (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t),
+                          (int) (Color.red(a) + (Color.red(b) - Color.red(a)) * t),
+                          (int) (Color.green(a) + (Color.green(b) - Color.green(a)) * t),
+                          (int) (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
+              }
+
+              static void init(Context x, boolean dark) {
+                  int n1_10 = c(x, android.R.color.system_neutral1_10, 0xFFFDFBFF);
+                  int n1_100 = c(x, android.R.color.system_neutral1_100, 0xFFE3E2E6);
+                  int n1_900 = c(x, android.R.color.system_neutral1_900, 0xFF1B1B1F);
+                  int n1_1000 = c(x, android.R.color.system_neutral1_1000, 0xFF000000);
+                  int n2_50 = c(x, android.R.color.system_neutral2_50, 0xFFF3F0F4);
+                  int n2_100 = c(x, android.R.color.system_neutral2_100, 0xFFE1E2EC);
+                  int n2_200 = c(x, android.R.color.system_neutral2_200, 0xFFC5C6D0);
+                  int n2_300 = c(x, android.R.color.system_neutral2_300, 0xFFAAABB4);
+                  int n2_400 = c(x, android.R.color.system_neutral2_400, 0xFF8F9099);
+                  int n2_600 = c(x, android.R.color.system_neutral2_600, 0xFF5D5E67);
+                  int n2_700 = c(x, android.R.color.system_neutral2_700, 0xFF44464F);
+                  int n2_800 = c(x, android.R.color.system_neutral2_800, 0xFF2E3038);
+                  int a1_0 = c(x, android.R.color.system_accent1_0, 0xFFFFFFFF);
+                  int a1_100 = c(x, android.R.color.system_accent1_100, 0xFFD8E2FF);
+                  int a1_200 = c(x, android.R.color.system_accent1_200, 0xFFADC6FF);
+                  int a1_600 = c(x, android.R.color.system_accent1_600, 0xFF445E91);
+                  int a1_700 = c(x, android.R.color.system_accent1_700, 0xFF2C4678);
+                  int a1_800 = c(x, android.R.color.system_accent1_800, 0xFF122F60);
+                  int a1_900 = c(x, android.R.color.system_accent1_900, 0xFF001A41);
+                  int a2_100 = c(x, android.R.color.system_accent2_100, 0xFFDBE2F9);
+                  int a2_700 = c(x, android.R.color.system_accent2_700, 0xFF3F4759);
+                  int a2_900 = c(x, android.R.color.system_accent2_900, 0xFF141B2C);
+
+                  if (dark) {
+                      bg = mix(n1_900, n1_1000, 0.45f);
+                      card = mix(n1_900, n2_800, 0.40f);
+                      dialog = mix(n1_900, n2_800, 0.70f);
+                      primary = a1_200;
+                      onPrimary = a1_800;
+                      primC = a1_700;
+                      onPrimC = a1_100;
+                      secC = a2_700;
+                      onSecC = a2_100;
+                      text = n1_100;
+                      sub = n2_300;
+                      outline = n2_600;
+                      track = n2_700;
+                  } else {
+                      bg = n1_10;
+                      card = mix(n2_50, n2_100, 0.5f);
+                      dialog = n2_50;
+                      primary = a1_600;
+                      onPrimary = a1_0;
+                      primC = a1_100;
+                      onPrimC = a1_900;
+                      secC = a2_100;
+                      onSecC = a2_900;
+                      text = n1_900;
+                      sub = n2_700;
+                      outline = n2_400;
+                      track = n2_200;
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/rupom/bayconvertlite/Chip.java <<'EOF'
+          package com.rupom.bayconvertlite;
+
+          import android.animation.ArgbEvaluator;
+          import android.animation.ValueAnimator;
+          import android.content.Context;
+          import android.content.res.ColorStateList;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.graphics.drawable.RippleDrawable;
+          import android.view.Gravity;
+          import android.view.animation.DecelerateInterpolator;
+          import android.view.animation.OvershootInterpolator;
+          import android.widget.TextView;
+
+          /** Pill shaped choice chip with a smooth colour transition and a small pop. */
+          final class Chip extends TextView {
+              private static final ArgbEvaluator EV = new ArgbEvaluator();
+              private final GradientDrawable bg = new GradientDrawable();
+              private final float density;
+              private float t;
+              private ValueAnimator anim;
+
+              Chip(Context c, String label) {
+                  super(c);
+                  density = c.getResources().getDisplayMetrics().density;
+                  setText(label);
+                  setTextSize(14.5f);
+                  setGravity(Gravity.CENTER);
+                  setSingleLine(true);
+                  setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                  bg.setCornerRadius(100 * density);
+                  GradientDrawable mask = new GradientDrawable();
+                  mask.setColor(0xFFFFFFFF);
+                  mask.setCornerRadius(100 * density);
+                  setBackground(new RippleDrawable(
+                          ColorStateList.valueOf((Pal.text & 0x00FFFFFF) | 0x24000000), bg, mask));
+                  setClickable(true);
+                  apply(0f);
+              }
+
+              private void apply(float v) {
+                  bg.setColor((Integer) EV.evaluate(v, Pal.secC & 0x00FFFFFF, Pal.secC));
+                  bg.setStroke(Math.max(1, Math.round(density)),
+                          (Integer) EV.evaluate(v, Pal.outline, Pal.secC));
+                  setTextColor((Integer) EV.evaluate(v, Pal.text, Pal.onSecC));
+              }
+
+              void select(boolean on, boolean animated) {
+                  if (anim != null) anim.cancel();
+                  float to = on ? 1f : 0f;
+                  if (!animated) {
+                      t = to;
+                      apply(t);
+                      return;
+                  }
+                  if (t == to) return;
+                  anim = ValueAnimator.ofFloat(t, to);
+                  anim.setDuration(220);
+                  anim.addUpdateListener(a -> {
+                      t = (float) a.getAnimatedValue();
+                      apply(t);
+                  });
+                  anim.start();
+                  if (on) {
+                      animate().scaleX(1.06f).scaleY(1.06f).setStartDelay(0).setDuration(110)
+                              .setInterpolator(new DecelerateInterpolator())
+                              .withEndAction(() -> animate().scaleX(1f).scaleY(1f).setStartDelay(0)
+                                      .setDuration(260).setInterpolator(new OvershootInterpolator(2.2f))
+                                      .start())
+                              .start();
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/rupom/bayconvertlite/PillBar.java <<'EOF'
+          package com.rupom.bayconvertlite;
+
+          import android.animation.ValueAnimator;
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.graphics.RectF;
+          import android.view.View;
+          import android.view.animation.DecelerateInterpolator;
+
+          /** Rounded progress bar whose fill glides smoothly to the new value. */
+          final class PillBar extends View {
+              private float value, shown;
+              private ValueAnimator anim;
+              private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final RectF rect = new RectF();
+
+              PillBar(Context c) {
+                  super(c);
+                  track.setColor(Pal.track);
+                  fill.setColor(Pal.primary);
+              }
+
+              void setValue(float v) {
+                  float n = Math.max(0f, Math.min(100f, v));
+                  if (n == value) return;
+                  value = n;
+                  if (anim != null) anim.cancel();
+                  anim = ValueAnimator.ofFloat(shown, n);
+                  anim.setDuration(260);
+                  anim.setInterpolator(new DecelerateInterpolator());
+                  anim.addUpdateListener(a -> {
+                      shown = (float) a.getAnimatedValue();
+                      invalidate();
+                  });
+                  anim.start();
+              }
+
+              @Override
+              protected void onDetachedFromWindow() {
+                  if (anim != null) anim.cancel();
+                  super.onDetachedFromWindow();
+              }
+
+              @Override
+              protected void onDraw(Canvas cv) {
+                  float w = getWidth();
+                  float h = getHeight();
+                  float r = h / 2f;
+                  rect.set(0, 0, w, h);
+                  cv.drawRoundRect(rect, r, r, track);
+                  if (shown > 0.2f) {
+                      rect.set(0, 0, Math.max(h, w * shown / 100f), h);
+                      cv.drawRoundRect(rect, r, r, fill);
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/rupom/bayconvertlite/IconView.java <<'EOF'
+          package com.rupom.bayconvertlite;
+
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.graphics.Path;
+          import android.graphics.RectF;
+          import android.view.View;
+
+          final class IconView extends View {
+              static final int FOLDER = 0, DOC = 1, RESIZE = 2, SPEED = 3, CHIP = 4, PUZZLE = 5,
+                      CLOCK = 6, GEAR = 7, CLOSE = 8, CHEVRON = 9, SYNC = 10, PLAY = 11,
+                      SLIDERS = 12, PLAYORBIT = 13, VIDEO = 14, BITRATE = 15, CHECK = 16;
+
+              private int type;
+              private int color = 0xFFFFFFFF;
+              private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Path path = new Path();
+              private final RectF rect = new RectF();
+
+              IconView(Context c, int type) {
+                  super(c);
+                  this.type = type;
+                  p.setStrokeCap(Paint.Cap.ROUND);
+                  p.setStrokeJoin(Paint.Join.ROUND);
+              }
+
+              void setType(int t) {
+                  type = t;
+                  invalidate();
+              }
+
+              IconView color(int c) {
+                  color = c;
+                  invalidate();
+                  return this;
+              }
+
+              private void arrowHead(Canvas cv, float cx, float cy, float r, float deg) {
+                  double a = Math.toRadians(deg);
+                  float cs = (float) Math.cos(a);
+                  float sn = (float) Math.sin(a);
+                  float x = cx + r * cs;
+                  float y = cy + r * sn;
+                  float tx = -sn;
+                  float ty = cs;
+                  float tipX = x + tx * 1.6f;
+                  float tipY = y + ty * 1.6f;
+                  cv.drawLine(tipX, tipY, tipX - tx * 3.4f + cs * 3f, tipY - ty * 3.4f + sn * 3f, p);
+                  cv.drawLine(tipX, tipY, tipX - tx * 3.4f - cs * 3f, tipY - ty * 3.4f - sn * 3f, p);
+              }
+
+              @Override
+              protected void onDraw(Canvas cv) {
+                  float w = getWidth();
+                  float h = getHeight();
+                  float s = Math.min(w, h);
+                  if (s <= 0) return;
+                  cv.save();
+                  cv.translate((w - s) / 2f, (h - s) / 2f);
+                  cv.scale(s / 24f, s / 24f);
+                  p.setColor(color);
+                  p.setStyle(Paint.Style.STROKE);
+                  p.setStrokeWidth(1.9f);
+                  path.reset();
+                  switch (type) {
+                      case FOLDER:
+                          path.moveTo(3f, 6.5f);
+                          path.quadTo(3f, 5f, 4.5f, 5f);
+                          path.lineTo(9f, 5f);
+                          path.lineTo(11f, 7.5f);
+                          path.lineTo(19.5f, 7.5f);
+                          path.quadTo(21f, 7.5f, 21f, 9f);
+                          path.lineTo(21f, 18.5f);
+                          path.quadTo(21f, 20f, 19.5f, 20f);
+                          path.lineTo(4.5f, 20f);
+                          path.quadTo(3f, 20f, 3f, 18.5f);
+                          path.close();
+                          cv.drawPath(path, p);
+                          break;
+                      case DOC:
+                          path.moveTo(6f, 3f);
+                          path.lineTo(14f, 3f);
+                          path.lineTo(19f, 8f);
+                          path.lineTo(19f, 21f);
+                          path.lineTo(6f, 21f);
+                          path.close();
+                          cv.drawPath(path, p);
+                          cv.drawLine(9f, 13f, 16f, 13f, p);
+                          cv.drawLine(9f, 17f, 16f, 17f, p);
+                          break;
+                      case RESIZE:
+                          cv.drawLine(10f, 10f, 4f, 4f, p);
+                          cv.drawLine(4f, 9f, 4f, 4f, p);
+                          cv.drawLine(4f, 4f, 9f, 4f, p);
+                          cv.drawLine(14f, 10f, 20f, 4f, p);
+                          cv.drawLine(15f, 4f, 20f, 4f, p);
+                          cv.drawLine(20f, 4f, 20f, 9f, p);
+                          cv.drawLine(10f, 14f, 4f, 20f, p);
+                          cv.drawLine(4f, 15f, 4f, 20f, p);
+                          cv.drawLine(4f, 20f, 9f, 20f, p);
+                          cv.drawLine(14f, 14f, 20f, 20f, p);
+                          cv.drawLine(15f, 20f, 20f, 20f, p);
+                          cv.drawLine(20f, 20f, 20f, 15f, p);
+                          break;
+                      case SPEED:
+                          rect.set(3f, 4f, 21f, 22f);
+                          cv.drawArc(rect, 150f, 240f, false, p);
+                          cv.drawLine(12f, 13f, 16.5f, 8.5f, p);
+                          p.setStyle(Paint.Style.FILL);
+                          cv.drawCircle(12f, 13f, 1.5f, p);
+                          break;
+                      case CHIP:
+                          rect.set(7f, 7f, 17f, 17f);
+                          cv.drawRoundRect(rect, 1.5f, 1.5f, p);
+                          rect.set(10f, 10f, 14f, 14f);
+                          cv.drawRect(rect, p);
+                          for (int i = 0; i < 3; i++) {
+                              float v = 9.5f + i * 2.5f;
+                              cv.drawLine(v, 3.5f, v, 7f, p);
+                              cv.drawLine(v, 17f, v, 20.5f, p);
+                              cv.drawLine(3.5f, v, 7f, v, p);
+                              cv.drawLine(17f, v, 20.5f, v, p);
+                          }
+                          break;
+                      case PUZZLE:
+                          rect.set(4.5f, 8f, 19.5f, 20f);
+                          cv.drawRoundRect(rect, 2.5f, 2.5f, p);
+                          cv.drawCircle(12f, 6.2f, 2.4f, p);
+                          cv.drawCircle(20.3f, 14f, 2.2f, p);
+                          break;
+                      case CLOCK:
+                          cv.drawCircle(12f, 12f, 9f, p);
+                          cv.drawLine(12f, 7f, 12f, 12f, p);
+                          cv.drawLine(12f, 12f, 16f, 14f, p);
+                          break;
+                      case GEAR:
+                          cv.drawCircle(12f, 12f, 3.2f, p);
+                          cv.drawCircle(12f, 12f, 7f, p);
+                          p.setStrokeWidth(2.8f);
+                          for (int i = 0; i < 8; i++) {
+                              double a = Math.toRadians(i * 45);
+                              float cs = (float) Math.cos(a);
+                              float sn = (float) Math.sin(a);
+                              cv.drawLine(12f + cs * 8.3f, 12f + sn * 8.3f,
+                                      12f + cs * 10.4f, 12f + sn * 10.4f, p);
+                          }
+                          break;
+                      case CLOSE:
+                          cv.drawLine(6f, 6f, 18f, 18f, p);
+                          cv.drawLine(18f, 6f, 6f, 18f, p);
+                          break;
+                      case CHEVRON:
+                          cv.drawLine(9f, 5f, 16f, 12f, p);
+                          cv.drawLine(16f, 12f, 9f, 19f, p);
+                          break;
+                      case SYNC:
+                          rect.set(5f, 5f, 19f, 19f);
+                          cv.drawArc(rect, 200f, 130f, false, p);
+                          cv.drawArc(rect, 20f, 130f, false, p);
+                          arrowHead(cv, 12f, 12f, 7f, 330f);
+                          arrowHead(cv, 12f, 12f, 7f, 150f);
+                          break;
+                      case PLAY:
+                          path.moveTo(8f, 5.5f);
+                          path.lineTo(19f, 12f);
+                          path.lineTo(8f, 18.5f);
+                          path.close();
+                          p.setStyle(Paint.Style.FILL_AND_STROKE);
+                          cv.drawPath(path, p);
+                          break;
+                      case SLIDERS:
+                          cv.drawLine(4f, 6f, 20f, 6f, p);
+                          cv.drawLine(4f, 12f, 20f, 12f, p);
+                          cv.drawLine(4f, 18f, 20f, 18f, p);
+                          p.setStyle(Paint.Style.FILL);
+                          cv.drawCircle(9f, 6f, 2.4f, p);
+                          cv.drawCircle(15f, 12f, 2.4f, p);
+                          cv.drawCircle(8f, 18f, 2.4f, p);
+                          break;
+                      case PLAYORBIT:
+                          path.moveTo(9f, 6.5f);
+                          path.lineTo(17.5f, 12f);
+                          path.lineTo(9f, 17.5f);
+                          path.close();
+                          cv.drawPath(path, p);
+                          cv.save();
+                          cv.rotate(-25f, 12f, 12f);
+                          rect.set(1.5f, 8f, 22.5f, 16f);
+                          cv.drawOval(rect, p);
+                          cv.restore();
+                          break;
+                      case VIDEO:
+                          rect.set(3.5f, 5f, 20.5f, 19f);
+                          cv.drawRoundRect(rect, 3f, 3f, p);
+                          path.moveTo(10f, 9f);
+                          path.lineTo(15f, 12f);
+                          path.lineTo(10f, 15f);
+                          path.close();
+                          cv.drawPath(path, p);
+                          break;
+                      case BITRATE:
+                          p.setStrokeWidth(2.8f);
+                          cv.drawLine(5f, 19f, 5f, 13f, p);
+                          cv.drawLine(10f, 19f, 10f, 8f, p);
+                          cv.drawLine(15f, 19f, 15f, 11f, p);
+                          cv.drawLine(20f, 19f, 20f, 4f, p);
+                          break;
+                      case CHECK:
+                          p.setStrokeWidth(2.4f);
+                          path.moveTo(5f, 12.5f);
+                          path.lineTo(10f, 17.5f);
+                          path.lineTo(19f, 7f);
+                          cv.drawPath(path, p);
+                          break;
+                      default:
+                          break;
+                  }
+                  cv.restore();
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/rupom/bayconvertlite/Slide.java <<'EOF'
+          package com.rupom.bayconvertlite;
+
+          import android.animation.ValueAnimator;
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.graphics.RectF;
+          import android.view.HapticFeedbackConstants;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.ViewConfiguration;
+          import android.view.animation.DecelerateInterpolator;
+          import java.util.function.IntConsumer;
+
+          /** Thick pill slider in the Pixel (Material You) style. */
+          final class Slide extends View {
+              private final int min, max, step;
+              private final float density;
+              private final int slop;
+              private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint knob = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final RectF rect = new RectF();
+              private IntConsumer listener;
+              private int value;
+              private float pos, grow, downX, downY;
+              private boolean dragging;
+              private ValueAnimator posAnim, growAnim;
+
+              Slide(Context c, int min, int max, int step, int start) {
+                  super(c);
+                  this.min = min;
+                  this.max = Math.max(min, max);
+                  this.step = Math.max(1, step);
+                  density = c.getResources().getDisplayMetrics().density;
+                  slop = ViewConfiguration.get(c).getScaledTouchSlop();
+                  track.setColor(Pal.track);
+                  fill.setColor(Pal.primary);
+                  knob.setColor(Pal.onPrimary);
+                  knob.setStrokeCap(Paint.Cap.ROUND);
+                  value = snap(start);
+                  pos = toPos(value);
+              }
+
+              void setOnChange(IntConsumer l) {
+                  listener = l;
+              }
+
+              int getValue() {
+                  return value;
+              }
+
+              private int snap(int v) {
+                  int c = Math.max(min, Math.min(max, v));
+                  int steps = Math.round((c - min) / (float) step);
+                  return Math.min(max, min + steps * step);
+              }
+
+              private float toPos(int v) {
+                  return max == min ? 1f : (v - min) / (float) (max - min);
+              }
+
+              private void animatePos(float to) {
+                  if (posAnim != null) posAnim.cancel();
+                  posAnim = ValueAnimator.ofFloat(pos, to);
+                  posAnim.setDuration(180);
+                  posAnim.setInterpolator(new DecelerateInterpolator());
+                  posAnim.addUpdateListener(a -> {
+                      pos = (float) a.getAnimatedValue();
+                      invalidate();
+                  });
+                  posAnim.start();
+              }
+
+              private void growTo(float to) {
+                  if (growAnim != null) growAnim.cancel();
+                  growAnim = ValueAnimator.ofFloat(grow, to);
+                  growAnim.setDuration(160);
+                  growAnim.addUpdateListener(a -> {
+                      grow = (float) a.getAnimatedValue();
+                      invalidate();
+                  });
+                  growAnim.start();
+              }
+
+              private void fromX(float x, boolean follow) {
+                  float w = Math.max(1f, getWidth());
+                  float p = Math.max(0f, Math.min(1f, x / w));
+                  int v = snap(Math.round(min + p * (max - min)));
+                  if (follow) {
+                      if (posAnim != null) posAnim.cancel();
+                      pos = p;
+                      invalidate();
+                  } else {
+                      animatePos(toPos(v));
+                  }
+                  if (v != value) {
+                      value = v;
+                      performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                      if (listener != null) listener.accept(v);
+                  }
+              }
+
+              @Override
+              public boolean onTouchEvent(MotionEvent e) {
+                  switch (e.getActionMasked()) {
+                      case MotionEvent.ACTION_DOWN: {
+                          downX = e.getX();
+                          downY = e.getY();
+                          dragging = false;
+                          growTo(1f);
+                          return true;
+                      }
+                      case MotionEvent.ACTION_MOVE: {
+                          float dx = e.getX() - downX;
+                          float dy = e.getY() - downY;
+                          if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                              dragging = true;
+                              if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                          }
+                          if (dragging) fromX(e.getX(), true);
+                          return true;
+                      }
+                      case MotionEvent.ACTION_UP: {
+                          if (dragging) animatePos(toPos(value));
+                          else fromX(e.getX(), false);
+                          growTo(0f);
+                          dragging = false;
+                          return true;
+                      }
+                      case MotionEvent.ACTION_CANCEL: {
+                          animatePos(toPos(value));
+                          growTo(0f);
+                          dragging = false;
+                          return true;
+                      }
+                      default:
+                          return true;
+                  }
+              }
+
+              @Override
+              protected void onDetachedFromWindow() {
+                  if (posAnim != null) posAnim.cancel();
+                  if (growAnim != null) growAnim.cancel();
+                  super.onDetachedFromWindow();
+              }
+
+              @Override
+              protected void onDraw(Canvas cv) {
+                  float w = getWidth();
+                  float h = getHeight();
+                  float rad = h / 2f;
+                  rect.set(0, 0, w, h);
+                  cv.drawRoundRect(rect, rad, rad, track);
+                  float right = Math.max(h, w * pos);
+                  rect.set(0, 0, right, h);
+                  cv.drawRoundRect(rect, rad, rad, fill);
+                  knob.setStrokeWidth((4f + 2f * grow) * density);
+                  float kx = right - 14f * density;
+                  float half = h * 0.2f;
+                  cv.drawLine(kx, h / 2f - half, kx, h / 2f + half, knob);
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/rupom/bayconvertlite/Toggle.java <<'EOF'
+          package com.rupom.bayconvertlite;
+
+          import android.animation.ValueAnimator;
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.graphics.RectF;
+          import android.view.HapticFeedbackConstants;
+          import android.view.View;
+          import android.view.animation.PathInterpolator;
+
+          /** Material You style switch: pill track with a thumb that grows when on. */
+          final class Toggle extends View {
+              interface Listener {
+                  void onChange(boolean on);
+              }
+
+              private final float d;
+              private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final RectF rect = new RectF();
+              private boolean on;
+              private float t;
+              private ValueAnimator anim;
+              private Listener listener;
+
+              Toggle(Context c, boolean on) {
+                  super(c);
+                  d = c.getResources().getDisplayMetrics().density;
+                  this.on = on;
+                  t = on ? 1f : 0f;
+                  setClickable(true);
+                  setOnClickListener(v -> toggle());
+              }
+
+              boolean isOn() {
+                  return on;
+              }
+
+              void setListener(Listener l) {
+                  listener = l;
+              }
+
+              void toggle() {
+                  set(!on, true);
+                  performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                  if (listener != null) listener.onChange(on);
+              }
+
+              void set(boolean value, boolean animate) {
+                  on = value;
+                  float to = value ? 1f : 0f;
+                  if (anim != null) anim.cancel();
+                  if (!animate) {
+                      t = to;
+                      invalidate();
+                      return;
+                  }
+                  anim = ValueAnimator.ofFloat(t, to);
+                  anim.setDuration(260);
+                  anim.setInterpolator(new PathInterpolator(0.05f, 0.7f, 0.1f, 1f));
+                  anim.addUpdateListener(a -> {
+                      t = (float) a.getAnimatedValue();
+                      invalidate();
+                  });
+                  anim.start();
+              }
+
+              @Override
+              protected void onMeasure(int wSpec, int hSpec) {
+                  setMeasuredDimension((int) (52 * d), (int) (32 * d));
+              }
+
+              @Override
+              protected void onDetachedFromWindow() {
+                  if (anim != null) anim.cancel();
+                  super.onDetachedFromWindow();
+              }
+
+              @Override
+              protected void onDraw(Canvas cv) {
+                  float w = getWidth();
+                  float h = getHeight();
+                  float sw = 2f * d;
+                  rect.set(sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f);
+                  p.setStyle(Paint.Style.FILL);
+                  p.setColor(Pal.mix(Pal.track, Pal.primary, t));
+                  cv.drawRoundRect(rect, h / 2f, h / 2f, p);
+                  p.setStyle(Paint.Style.STROKE);
+                  p.setStrokeWidth(sw);
+                  p.setColor(Pal.mix(Pal.outline, Pal.primary, t));
+                  cv.drawRoundRect(rect, h / 2f, h / 2f, p);
+                  p.setStyle(Paint.Style.FILL);
+                  p.setColor(Pal.mix(Pal.outline, Pal.onPrimary, t));
+                  cv.drawCircle((16f + 20f * t) * d, h / 2f, (8f + 4f * t) * d, p);
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/rupom/bayconvertlite/ConvertService.java <<'EOF'
+          package com.rupom.bayconvertlite;
+
+          import android.app.*;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.media.MediaMetadataRetriever;
+          import android.net.Uri;
+          import android.os.IBinder;
+          import android.os.PowerManager;
+          import android.provider.MediaStore;
+          import java.io.*;
+          import java.util.*;
+
+          public class ConvertService extends Service {
+              static volatile boolean running;
+              static volatile String report = "";
+              static volatile int current, total;
+              private static volatile boolean cancelled;
+              private static volatile Process process;
+
+              static void reset() {
+                  report = "";
+                  current = 0;
+                  total = 0;
+              }
+
+              static void cancel() {
+                  cancelled = true;
+                  Process p = process;
+                  if (p != null) p.destroy();
+              }
+
+              @Override
+              public IBinder onBind(Intent intent) { return null; }
+
+              @Override
+              @SuppressWarnings("deprecation")
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  getSystemService(NotificationManager.class).createNotificationChannel(
+                          new NotificationChannel("c", "Conversion", NotificationManager.IMPORTANCE_LOW));
+                  startForeground(1, new Notification.Builder(this, "c")
+                          .setSmallIcon(android.R.drawable.stat_sys_download)
+                          .setContentTitle("Converting videos").build());
+                  if (intent == null) {
+                      running = false;
+                      stopSelf();
+                      return START_NOT_STICKY;
+                  }
+                  ArrayList<Uri> uris = intent.getParcelableArrayListExtra("uris");
+                  ArrayList<String> names = new ArrayList<>(intent.getStringArrayListExtra("names"));
+                  boolean avi = intent.getBooleanExtra("avi", false);
+                  String size = intent.getStringExtra("size");
+                  int fps = intent.getIntExtra("fps", 15);
+                  int cores = intent.getIntExtra("cores", 1);
+                  int part = intent.getIntExtra("part", 0);
+                  int kbps = intent.getIntExtra("kbps", 400);
+                  cancelled = false;
+                  running = true;
+
+                  new Thread(() -> {
+                      PowerManager.WakeLock lock = getSystemService(PowerManager.class)
+                              .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bay:convert");
+                      lock.acquire(6 * 60 * 60 * 1000L);
+                      StringBuilder done = new StringBuilder();
+                      int count = uris.size();
+                      for (int i = 0; i < count && !cancelled; i++) {
+                          String name = names.get(i);
+                          current = 0;
+                          report = done + "Converting: " + name;
+                          try {
+                              convert(uris.get(i), name, i, count, avi, size, fps, cores, part, kbps,
+                                      done.toString());
+                              current = 100;
+                          } catch (Exception e) {
+                              if (!cancelled) done.append(name).append(": failed ").append(e.getMessage()).append('\n');
+                          }
+                          total = (i + 1) * 100 / count;
+                      }
+                      if (!cancelled) {
+                                  current = 100;
+                                  total = 100;
+                              }
+                              report = done + (cancelled ? "Cancelled" : "Finished");
+                              NotificationManager nm = getSystemService(NotificationManager.class);
+                              nm.createNotificationChannel(new NotificationChannel("d", "Finished",
+                                      NotificationManager.IMPORTANCE_DEFAULT));
+                              nm.notify(2, new Notification.Builder(this, "d")
+                                      .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                                      .setContentTitle("Bay Convert Lite")
+                                      .setContentText(cancelled ? "Cancelled" : "Finished").build());
+                      if (lock.isHeld()) lock.release();
+                      running = false;
+                      stopForeground(true);
+                      stopSelf();
+                  }).start();
+                  return START_NOT_STICKY;
+              }
+
+              private void convert(Uri uri, String name, int index, int count, boolean avi,
+                      String size, int fps, int cores, int part, int kbps, String done) throws Exception {
+                  String ext = avi ? ".avi" : ".3gp";
+                  int dot = name.lastIndexOf('.');
+                  String base = (dot > 0 ? name.substring(0, dot) : name)
+                          .replaceAll("[\\\\/:*?\"<>|]", "_");
+                  File dir = new File(getCacheDir(), "work");
+                  dir.mkdirs();
+                  clear(dir);
+                  File in = new File(dir, "input.tmp");
+                  try {
+                      try (InputStream a = getContentResolver().openInputStream(uri);
+                           OutputStream b = new FileOutputStream(in)) {
+                          copy(a, b);
+                      }
+                      long duration = durationUs(in);
+                      String wh = size.replace('x', ':');
+                      String threads = String.valueOf(cores);
+                      int bitrate = Math.max(100, kbps);
+                      List<String> c = new ArrayList<>(Arrays.asList(
+                              getApplicationInfo().nativeLibraryDir + "/libffmpeg.so",
+                              "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1",
+                              "-filter_threads", threads, "-threads", threads,
+                              "-i", in.getAbsolutePath(), "-map", "0:v:0", "-map", "0:a:0?",
+                              "-vf", "fps=" + fps + ",scale=" + wh
+                                      + ":force_original_aspect_ratio=decrease"
+                                      + ":force_divisible_by=2:flags=area,pad=" + wh
+                                      + ":(ow-iw)/2:(oh-ih)/2,setsar=1",
+                              "-pix_fmt", "yuv420p", "-c:v", "mpeg4", "-threads", threads,
+                              "-bf", "0", "-g", String.valueOf(fps * 2),
+                              "-b:v", bitrate + "k", "-maxrate", bitrate + "k",
+                              "-bufsize", (bitrate * 2) + "k"));
+                      if (avi) {
+                          c.addAll(Arrays.asList("-vtag", "XVID", "-c:a", "libmp3lame",
+                                  "-ar", "22050", "-ac", "1", "-b:a", "64k"));
+                      } else {
+                          c.addAll(Arrays.asList("-c:a", "libopencore_amrnb",
+                                  "-ar", "8000", "-ac", "1", "-b:a", "12.2k"));
+                      }
+                      boolean parts = part > 0 && (duration == 0 || duration > part * 1000000L);
+                      if (parts) {
+                          c.addAll(Arrays.asList(
+                                  "-force_key_frames", "expr:gte(t,n_forced*" + part + ")",
+                                  "-f", "segment", "-segment_time", String.valueOf(part),
+                                  "-segment_time_delta", "0.1",
+                                  "-segment_start_number", "1", "-reset_timestamps", "1",
+                                  "-segment_format", avi ? "avi" : "3gp",
+                                  new File(dir, "out%03d" + ext).getAbsolutePath()));
+                      } else {
+                          c.add(new File(dir, "out" + ext).getAbsolutePath());
+                      }
+
+                      if (cancelled) throw new IOException("cancelled");
+                      Process p = new ProcessBuilder(c).redirectErrorStream(true).start();
+                      process = p;
+                      if (cancelled) p.destroy();
+                      String error = "";
+                      report = done + "Converting: " + name;
+                      try (BufferedReader r = new BufferedReader(
+                              new InputStreamReader(p.getInputStream()))) {
+                          String line;
+                          while ((line = r.readLine()) != null) {
+                              if (line.startsWith("out_time_us=")) {
+                                  try {
+                                      long t = Long.parseLong(line.substring(12));
+                                      if (duration > 0) {
+                                          current = (int) Math.max(0, Math.min(99, t * 100 / duration));
+                                          total = (index * 100 + current) / count;
+                                      }
+                                  } catch (NumberFormatException ignored) { }
+                              } else if (!line.matches("^[a-z0-9_]+=.*")) {
+                                  error = line;
+                              }
+                          }
+                      }
+                      if (p.waitFor() != 0 || cancelled) throw new IOException(error);
+
+                      report = done + "Converting: " + name;
+                      File[] results = dir.listFiles((d, n) -> n.startsWith("out"));
+                      if (results == null || results.length == 0) throw new IOException("no output");
+                      Arrays.sort(results);
+                      for (int i = 0; i < results.length; i++) {
+                          String saved = results.length > 1 ? base + "_part" + (i + 1) : base;
+                          save(results[i], saved + ext, avi ? "video/avi" : "video/3gpp");
+                      }
+                  } finally {
+                      process = null;
+                      clear(dir);
+                  }
+              }
+
+              private static void clear(File dir) {
+                  File[] old = dir.listFiles();
+                  if (old != null) for (File f : old) f.delete();
+              }
+
+              private static long durationUs(File file) {
+                  MediaMetadataRetriever m = new MediaMetadataRetriever();
+                  try {
+                      m.setDataSource(file.getAbsolutePath());
+                      return Long.parseLong(m.extractMetadata(
+                              MediaMetadataRetriever.METADATA_KEY_DURATION)) * 1000;
+                  } catch (Exception e) {
+                      return 0;
+                  } finally {
+                      try { m.release(); } catch (Exception ignored) { }
+                  }
+              }
+
+              private void save(File file, String name, String mime) throws IOException {
+                  ContentValues v = new ContentValues();
+                  v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                  v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                  v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/BayConverter");
+                  Uri target = getContentResolver()
+                          .insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v);
+                  if (target == null) throw new IOException("Cannot save");
+                  try (InputStream a = new FileInputStream(file);
+                       OutputStream b = getContentResolver().openOutputStream(target)) {
+                      copy(a, b);
+                  }
+              }
+
+              private static void copy(InputStream in, OutputStream out) throws IOException {
+                  byte[] buffer = new byte[65536];
+                  int n;
+                  while ((n = in.read(buffer)) != -1) {
+                      if (cancelled) throw new IOException("cancelled");
+                      out.write(buffer, 0, n);
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/rupom/bayconvertlite/MainActivity.java <<'EOF'
+          package com.rupom.bayconvertlite;
+
+          import android.Manifest;
+          import android.animation.Animator;
+          import android.animation.AnimatorListenerAdapter;
+          import android.animation.ObjectAnimator;
+          import android.animation.ValueAnimator;
+          import android.app.Activity;
+          import android.app.Dialog;
+          import android.content.ClipData;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.content.res.ColorStateList;
+          import android.content.res.Configuration;
+          import android.database.Cursor;
+          import android.graphics.Bitmap;
+          import android.graphics.Color;
+          import android.graphics.Insets;
+          import android.graphics.Outline;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.ColorDrawable;
+          import android.graphics.drawable.Drawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.graphics.drawable.RippleDrawable;
+          import android.media.MediaExtractor;
+          import android.media.MediaFormat;
+          import android.media.MediaMetadataRetriever;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.provider.OpenableColumns;
+          import android.text.SpannableString;
+          import android.text.Spanned;
+          import android.text.TextUtils;
+          import android.text.style.ForegroundColorSpan;
+          import android.view.Display;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.ViewOutlineProvider;
+          import android.view.Window;
+          import android.view.WindowInsets;
+          import android.view.WindowInsetsController;
+          import android.view.WindowManager;
+          import android.view.animation.Interpolator;
+          import android.view.animation.LinearInterpolator;
+          import android.view.animation.OvershootInterpolator;
+          import android.view.animation.PathInterpolator;
+          import android.widget.FrameLayout;
+          import android.widget.ImageView;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.Locale;
+          import java.util.function.IntConsumer;
+
+          public class MainActivity extends Activity {
+              private static final int PICK = 1;
+              private static final int MAX_VIDEOS = 10;
+              private static final int KB_MIN = 250, KB_MAX = 700, KB_STEP = 10;
+              private static final Interpolator EASE = new PathInterpolator(0.05f, 0.7f, 0.1f, 1f);
+              private static final String[] SIZES = {"176x144", "240x320", "320x240"};
+              private static final int[] MINUTES = {5, 10, 15};
+              private static boolean splashDone;
+              private static final ArrayList<Item> items = new ArrayList<>();
+
+              static final class Item {
+                  Uri uri;
+                  String name;
+                  volatile String info = "";
+                  volatile Bitmap thumb;
+                  boolean shown;
+              }
+
+              private static final class Row {
+                  Item item;
+                  LinearLayout box;
+                  ImageView thumb;
+                  TextView info;
+              }
+
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final ArrayList<View> intro = new ArrayList<>();
+              private final ArrayList<Row> rows = new ArrayList<>();
+              private final ArrayList<Integer> rates = new ArrayList<>();
+              private SharedPreferences prefs;
+              private boolean dark;
+              private float density;
+              private Display.Mode baseMode;
+              private Display.Mode[] modes;
+              private int curHz = 60;
+
+              private FrameLayout root, bottomBar, overlay;
+              private ScrollView scroll;
+              private LinearLayout content, filesCard, convertBtn, minutesBox, card, dlgBtn;
+              private TextView convertText, countText, fpsVal, kbVal, coresVal, hint;
+              private IconView gearIcon, dlgIcon;
+              private Toggle splitToggle;
+              private Chip[] minChips;
+              private TextView dlgTitle, dlgStatus, dlgBtnText, curPct, totPct;
+              private PillBar curBar, totBar;
+              private ObjectAnimator spin;
+              private boolean shown, done;
+
+              private final Runnable poll = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (!shown) return;
+                      update();
+                      if (!ConvertService.running && !done) {
+                          finished();
+                          update();
+                      }
+                      if (!done) handler.postDelayed(this, 120);
+                  }
+              };
+
+              // ---------------------------------------------------------------- setup
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  prefs = getSharedPreferences("settings", MODE_PRIVATE);
+                  density = getResources().getDisplayMetrics().density;
+                  int theme = prefs.getInt("theme", 0);
+                  boolean systemDark = (getResources().getConfiguration().uiMode
+                          & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+                  dark = theme == 2 || (theme == 0 && systemDark);
+                  setTheme(dark ? android.R.style.Theme_Material_NoActionBar
+                          : android.R.style.Theme_Material_Light_NoActionBar);
+                  super.onCreate(state);
+                  Pal.init(this, dark);
+                  Window w = getWindow();
+                  w.setDecorFitsSystemWindows(false);
+                  w.setStatusBarColor(Color.TRANSPARENT);
+                  w.setNavigationBarColor(Color.TRANSPARENT);
+                  w.setNavigationBarContrastEnforced(false);
+                  w.setBackgroundDrawable(new ColorDrawable(Pal.bg));
+                  detectRates();
+                  applyRefresh();
+                  if (splashDone) {
+                      showMain();
+                  } else {
+                      showSplash();
+                  }
+              }
+
+              private void styleBars() {
+                  try {
+                      WindowInsetsController ic = getWindow().getInsetsController();
+                      if (ic != null) {
+                          int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                  | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                          ic.setSystemBarsAppearance(dark ? 0 : mask, mask);
+                      }
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              // -------------------------------------------------------------- helpers
+
+              private int dp(int v) {
+                  return (int) (v * density + 0.5f);
+              }
+
+              private static int clampIdx(int v, int n) {
+                  return Math.max(0, Math.min(n - 1, v));
+              }
+
+              private static int alpha(int color, float a) {
+                  return (color & 0x00FFFFFF) | (((int) (a * 255f)) << 24);
+              }
+
+              private TextView tv(String s, int sp, int color, boolean medium) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(sp);
+                  t.setTextColor(color);
+                  t.setIncludeFontPadding(false);
+                  t.setTypeface(Typeface.create(medium ? "sans-serif-medium" : "sans-serif",
+                          Typeface.NORMAL));
+                  return t;
+              }
+
+              private TextView label(String s) {
+                  return tv(s, 13, Pal.sub, true);
+              }
+
+              private LinearLayout vertical() {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  return l;
+              }
+
+              private LinearLayout.LayoutParams lp(int w, int h) {
+                  return new LinearLayout.LayoutParams(w, h);
+              }
+
+              private LinearLayout.LayoutParams lpm(int w, int h, int l, int t, int r, int b) {
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
+                  p.setMargins(l, t, r, b);
+                  return p;
+              }
+
+              private LinearLayout.LayoutParams lpw(int w, int h, float weight, int l, int t, int r,
+                      int b) {
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h, weight);
+                  p.setMargins(l, t, r, b);
+                  return p;
+              }
+
+              private GradientDrawable rr(int color, int radiusDp) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(dp(radiusDp));
+                  return g;
+              }
+
+              /** Rounded background with a Material ripple on top. */
+              private Drawable rip(int fill, int rippleBase, int radiusDp) {
+                  return new RippleDrawable(ColorStateList.valueOf(alpha(rippleBase, 0.14f)),
+                          rr(fill, radiusDp), rr(0xFFFFFFFF, radiusDp));
+              }
+
+              private FrameLayout badge(int icon, int sizeDp, int iconDp, int fill, int fg) {
+                  FrameLayout f = new FrameLayout(this);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(fill);
+                  f.setBackground(g);
+                  f.addView(new IconView(this, icon).color(fg),
+                          new FrameLayout.LayoutParams(dp(iconDp), dp(iconDp), Gravity.CENTER));
+                  return f;
+              }
+
+              private FrameLayout circleButton(int icon, int sizeDp, int iconDp, int fill, int fg) {
+                  FrameLayout f = new FrameLayout(this);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(fill);
+                  GradientDrawable mask = new GradientDrawable();
+                  mask.setShape(GradientDrawable.OVAL);
+                  mask.setColor(0xFFFFFFFF);
+                  f.setBackground(new RippleDrawable(ColorStateList.valueOf(alpha(fg, 0.2f)), g, mask));
+                  f.setClickable(true);
+                  f.addView(new IconView(this, icon).color(fg),
+                          new FrameLayout.LayoutParams(dp(iconDp), dp(iconDp), Gravity.CENTER));
+                  return f;
+              }
+
+              /** Small press-in / spring-back scale feedback. */
+              private void pressable(View v) {
+                  v.setOnTouchListener((view, e) -> {
+                      int a = e.getActionMasked();
+                      if (a == MotionEvent.ACTION_DOWN) {
+                          view.animate().scaleX(0.97f).scaleY(0.97f).setStartDelay(0).setDuration(120)
+                                  .setInterpolator(EASE).start();
+                      } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                          view.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(320)
+                                  .setInterpolator(new OvershootInterpolator(2.5f)).start();
+                      }
+                      return false;
+                  });
+              }
+
+              private void popIn(View v) {
+                  v.setScaleX(0.88f);
+                  v.setScaleY(0.88f);
+                  v.setAlpha(0f);
+                  v.animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(0).setDuration(360)
+                          .setInterpolator(EASE).start();
+              }
+
+              private void shake(View v) {
+                  ObjectAnimator a = ObjectAnimator.ofFloat(v, View.TRANSLATION_X,
+                          0f, -dp(12), dp(12), -dp(8), dp(8), -dp(3), 0f);
+                  a.setDuration(360);
+                  a.start();
+              }
+
+              private void playIntro() {
+                  for (int i = 0; i < intro.size(); i++) {
+                      View v = intro.get(i);
+                      v.setAlpha(0f);
+                      v.setTranslationY(dp(28));
+                      v.animate().alpha(1f).translationY(0f).setStartDelay(i * 45L).setDuration(450)
+                              .setInterpolator(EASE).start();
+                  }
+              }
+
+              private CharSequence titleText() {
+                  SpannableString s = new SpannableString("Bay Convert Lite");
+                  s.setSpan(new ForegroundColorSpan(Pal.primary), 12, 16, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                  return s;
+              }
+
+              private LinearLayout card() {
+                  LinearLayout c = vertical();
+                  c.setPadding(dp(18), dp(18), dp(18), dp(18));
+                  c.setBackground(rr(Pal.card, 28));
+                  content.addView(c, lpm(-1, -2, 0, dp(12), 0, 0));
+                  intro.add(c);
+                  return c;
+              }
+
+              private LinearLayout section(int icon, String title) {
+                  LinearLayout row = new LinearLayout(this);
+                  row.setOrientation(LinearLayout.HORIZONTAL);
+                  row.setGravity(Gravity.CENTER_VERTICAL);
+                  row.addView(badge(icon, 36, 18, Pal.secC, Pal.onSecC), lp(dp(36), dp(36)));
+                  row.addView(tv(title, 17, Pal.text, true), lpm(-2, -2, dp(12), 0, 0, 0));
+                  return row;
+              }
+
+              private LinearLayout valueRow(String name, TextView value) {
+                  LinearLayout r = new LinearLayout(this);
+                  r.setOrientation(LinearLayout.HORIZONTAL);
+                  r.setGravity(Gravity.CENTER_VERTICAL);
+                  r.addView(tv(name, 15, Pal.text, false), new LinearLayout.LayoutParams(0, -2, 1f));
+                  r.addView(value);
+                  return r;
+              }
+
+              private Chip[] chipGroup(LinearLayout row, String[] labels, int selected,
+                      IntConsumer pick) {
+                  final Chip[] all = new Chip[labels.length];
+                  for (int i = 0; i < labels.length; i++) {
+                      final int index = i;
+                      Chip c = new Chip(this, labels[i]);
+                      c.select(i == selected, false);
+                      c.setOnClickListener(v -> {
+                          for (int k = 0; k < all.length; k++) all[k].select(k == index, true);
+                          pick.accept(index);
+                      });
+                      all[i] = c;
+                      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(40), 1f);
+                      if (i > 0) p.setMargins(dp(8), 0, 0, 0);
+                      row.addView(c, p);
+                  }
+                  return all;
+              }
+
+              // --------------------------------------------------------------- splash
+
+              private void showSplash() {
+                  FrameLayout f = new FrameLayout(this);
+                  f.setBackgroundColor(Pal.bg);
+                  LinearLayout col = vertical();
+                  col.setGravity(Gravity.CENTER_HORIZONTAL);
+                  FrameLayout logo = badge(IconView.PLAYORBIT, 96, 52, Pal.primC, Pal.onPrimC);
+                  col.addView(logo, lp(dp(96), dp(96)));
+                  TextView t1 = tv("", 28, Pal.text, true);
+                  t1.setText(titleText());
+                  t1.setGravity(Gravity.CENTER);
+                  col.addView(t1, lpm(-2, -2, 0, dp(22), 0, 0));
+                  TextView t2 = tv("Created by Rupom", 16, Pal.primary, true);
+                  t2.setGravity(Gravity.CENTER);
+                  col.addView(t2, lpm(-2, -2, 0, dp(8), 0, 0));
+                  f.addView(col, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+                  setContentView(f);
+                  styleBars();
+                  View[] parts = {logo, t1, t2};
+                  for (int i = 0; i < parts.length; i++) {
+                      View v = parts[i];
+                      v.setAlpha(0f);
+                      v.setTranslationY(dp(20));
+                      if (i == 0) {
+                          v.setScaleX(0.6f);
+                          v.setScaleY(0.6f);
+                          v.animate().scaleX(1f).scaleY(1f);
+                      }
+                      v.animate().alpha(1f).translationY(0f).setStartDelay(100 + i * 140L)
+                              .setDuration(520).setInterpolator(EASE).start();
+                  }
+                  handler.postDelayed(this::showMain, 1900);
+              }
+
+              // ----------------------------------------------------------------- main
+
+              private void showMain() {
+                  if (isFinishing() || isDestroyed()) return;
+                  splashDone = true;
+                  intro.clear();
+                  rows.clear();
+
+                  root = new FrameLayout(this);
+                  root.setBackgroundColor(Pal.bg);
+                  scroll = new ScrollView(this);
+                  scroll.setVerticalScrollBarEnabled(false);
+                  content = vertical();
+                  content.setPadding(dp(16), dp(24), dp(16), dp(120));
+                  scroll.addView(content, new FrameLayout.LayoutParams(-1, -2));
+                  root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+
+                  buildHeader();
+                  buildSelectCard();
+                  buildFilesCard();
+                  buildOutputCard();
+                  buildQualityCard();
+                  buildPerformanceCard();
+                  buildBottomBar();
+                  buildOverlay();
+
+                  root.setOnApplyWindowInsetsListener((v, insets) -> {
+                      Insets i = insets.getInsets(WindowInsets.Type.systemBars());
+                      content.setPadding(dp(16), i.top + dp(12), dp(16), i.bottom + dp(112));
+                      bottomBar.setPadding(dp(16), dp(28), dp(16), i.bottom + dp(12));
+                      return insets;
+                  });
+                  setContentView(root);
+                  root.requestApplyInsets();
+                  styleBars();
+                  refreshFiles();
+                  updateButton();
+                  playIntro();
+                  if (busy()) openProgress(false);
+                  if (Build.VERSION.SDK_INT >= 33
+                          && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+                  }
+              }
+
+              private void buildHeader() {
+                  LinearLayout header = new LinearLayout(this);
+                  header.setOrientation(LinearLayout.HORIZONTAL);
+                  header.setGravity(Gravity.CENTER_VERTICAL);
+                  header.setPadding(dp(4), dp(8), 0, dp(4));
+
+                  header.addView(badge(IconView.PLAYORBIT, 48, 28, Pal.primC, Pal.onPrimC),
+                          lp(dp(48), dp(48)));
+
+                  TextView title = tv("", 26, Pal.text, true);
+                  title.setText(titleText());
+                  header.addView(title, lpw(0, -2, 1f, dp(14), 0, dp(8), 0));
+
+                  FrameLayout gear = circleButton(IconView.GEAR, 48, 24, Pal.secC, Pal.onSecC);
+                  gearIcon = (IconView) gear.getChildAt(0);
+                  gear.setOnClickListener(v -> {
+                      gearIcon.animate().rotationBy(120f).setStartDelay(0).setDuration(450)
+                              .setInterpolator(EASE).start();
+                      showSettings();
+                  });
+                  pressable(gear);
+                  header.addView(gear, lp(dp(48), dp(48)));
+
+                  content.addView(header, lp(-1, -2));
+                  intro.add(header);
+              }
+
+              private void buildSelectCard() {
+                  LinearLayout c = new LinearLayout(this);
+                  c.setOrientation(LinearLayout.HORIZONTAL);
+                  c.setGravity(Gravity.CENTER_VERTICAL);
+                  c.setPadding(dp(20), dp(18), dp(20), dp(18));
+                  c.setBackground(rip(Pal.primC, Pal.onPrimC, 28));
+                  c.setClickable(true);
+                  c.addView(badge(IconView.FOLDER, 52, 26, Pal.primary, Pal.onPrimary),
+                          lp(dp(52), dp(52)));
+                  LinearLayout col = vertical();
+                  col.addView(tv("Select videos", 19, Pal.onPrimC, true));
+                  col.addView(tv("Up to 10 videos at a time", 13, alpha(Pal.onPrimC, 0.75f), false),
+                          lpm(-2, -2, 0, dp(3), 0, 0));
+                  c.addView(col, lpw(0, -2, 1f, dp(16), 0, dp(8), 0));
+                  c.addView(new IconView(this, IconView.CHEVRON).color(Pal.onPrimC), lp(dp(22), dp(22)));
+                  c.setOnClickListener(v -> pickVideos());
+                  pressable(c);
+                  content.addView(c, lpm(-1, -2, 0, dp(20), 0, 0));
+                  intro.add(c);
+              }
+
+              private void buildFilesCard() {
+                  filesCard = vertical();
+                  filesCard.setPadding(dp(18), dp(16), dp(18), dp(16));
+                  filesCard.setBackground(rr(Pal.card, 28));
+                  content.addView(filesCard, lpm(-1, -2, 0, dp(12), 0, 0));
+                  intro.add(filesCard);
+              }
+
+              private void buildOutputCard() {
+                  LinearLayout c = card();
+                  c.addView(section(IconView.DOC, "Output"));
+                  c.addView(label("Format"), lpm(-2, -2, dp(2), dp(16), 0, 0));
+                  LinearLayout formats = new LinearLayout(this);
+                  chipGroup(formats, new String[]{"3GP", "AVI"}, clampIdx(prefs.getInt("format", 0), 2),
+                          i -> {
+                              prefs.edit().putInt("format", i).apply();
+                              updateHint();
+                          });
+                  c.addView(formats, lpm(-1, -2, 0, dp(8), 0, 0));
+                  c.addView(label("Resolution"), lpm(-2, -2, dp(2), dp(18), 0, 0));
+                  LinearLayout sizes = new LinearLayout(this);
+                  chipGroup(sizes, SIZES, clampIdx(prefs.getInt("size", 2), 3),
+                          i -> prefs.edit().putInt("size", i).apply());
+                  c.addView(sizes, lpm(-1, -2, 0, dp(8), 0, 0));
+              }
+
+              private void buildQualityCard() {
+                  LinearLayout c = card();
+                  c.addView(section(IconView.SPEED, "Quality"));
+
+                  fpsVal = tv("", 15, Pal.primary, true);
+                  c.addView(valueRow("Frame rate", fpsVal), lpm(-1, -2, dp(2), dp(16), dp(2), 0));
+                  Slide fps = new Slide(this, 15, 60, 1, prefs.getInt("fps", 30));
+                  fpsVal.setText(fps.getValue() + " fps");
+                  fps.setOnChange(val -> {
+                      prefs.edit().putInt("fps", val).apply();
+                      fpsVal.setText(val + " fps");
+                  });
+                  c.addView(fps, lpm(-1, dp(40), 0, dp(10), 0, 0));
+
+                  kbVal = tv("", 15, Pal.primary, true);
+                  c.addView(valueRow("Bitrate", kbVal), lpm(-1, -2, dp(2), dp(20), dp(2), 0));
+                  Slide kb = new Slide(this, KB_MIN, KB_MAX, KB_STEP, prefs.getInt("kbps", 400));
+                  kbVal.setText(kb.getValue() + " kbps");
+                  kb.setOnChange(val -> {
+                      prefs.edit().putInt("kbps", val).apply();
+                      kbVal.setText(val + " kbps");
+                      updateHint();
+                  });
+                  c.addView(kb, lpm(-1, dp(40), 0, dp(10), 0, 0));
+
+                  hint = tv("", 12, Pal.sub, false);
+                  c.addView(hint, lpm(-1, -2, dp(2), dp(10), dp(2), 0));
+                  updateHint();
+              }
+
+              private void buildPerformanceCard() {
+                  LinearLayout c = card();
+                  c.addView(section(IconView.CHIP, "Performance"));
+
+                  int max = maxCores();
+                  coresVal = tv("", 15, Pal.primary, true);
+                  c.addView(valueRow("CPU cores", coresVal), lpm(-1, -2, dp(2), dp(16), dp(2), 0));
+                  Slide cores = new Slide(this, 1, max, 1, Math.min(prefs.getInt("cores", max), max));
+                  coresVal.setText(coresLabel(cores.getValue()));
+                  cores.setOnChange(val -> {
+                      prefs.edit().putInt("cores", val).apply();
+                      coresVal.setText(coresLabel(val));
+                  });
+                  c.addView(cores, lpm(-1, dp(40), 0, dp(10), 0, 0));
+
+                  LinearLayout splitRow = new LinearLayout(this);
+                  splitRow.setOrientation(LinearLayout.HORIZONTAL);
+                  splitRow.setGravity(Gravity.CENTER_VERTICAL);
+                  splitRow.setPadding(dp(2), dp(6), dp(2), dp(6));
+                  splitRow.setClickable(true);
+                  splitRow.setBackground(rip(0x00000000, Pal.text, 16));
+                  LinearLayout col = vertical();
+                  col.addView(tv("Split long videos", 16, Pal.text, true));
+                  col.addView(tv("Cut into equal parts (optional)", 13, Pal.sub, false),
+                          lpm(-2, -2, 0, dp(3), 0, 0));
+                  splitRow.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+                  splitToggle = new Toggle(this, prefs.getBoolean("split", false));
+                  splitRow.addView(splitToggle, lp(dp(52), dp(32)));
+                  splitRow.setOnClickListener(v -> splitToggle.toggle());
+                  c.addView(splitRow, lpm(-1, -2, 0, dp(18), 0, 0));
+
+                  minutesBox = vertical();
+                  minutesBox.addView(label("Part length"), lpm(-2, -2, dp(2), dp(14), 0, 0));
+                  LinearLayout mins = new LinearLayout(this);
+                  minChips = chipGroup(mins, new String[]{"5 min", "10 min", "15 min"},
+                          clampIdx(prefs.getInt("minutes", 0), 3),
+                          i -> prefs.edit().putInt("minutes", i).apply());
+                  minutesBox.addView(mins, lpm(-1, -2, 0, dp(8), 0, 0));
+                  c.addView(minutesBox, lp(-1, -2));
+                  splitToggle.setListener(on -> {
+                      prefs.edit().putBoolean("split", on).apply();
+                      showMinutes(on, true);
+                  });
+                  showMinutes(splitToggle.isOn(), false);
+              }
+
+              private void showMinutes(boolean on, boolean animate) {
+                  for (Chip c : minChips) c.setEnabled(on);
+                  float a = on ? 1f : 0.38f;
+                  if (animate) {
+                      minutesBox.animate().alpha(a).setStartDelay(0).setDuration(220)
+                              .setInterpolator(EASE).start();
+                  } else {
+                      minutesBox.setAlpha(a);
+                  }
+              }
+
+              private void buildBottomBar() {
+                  bottomBar = new FrameLayout(this);
+                  bottomBar.setPadding(dp(16), dp(28), dp(16), dp(12));
+                  bottomBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                          new int[]{Pal.bg & 0x00FFFFFF, Pal.bg, Pal.bg}));
+                  convertBtn = new LinearLayout(this);
+                  convertBtn.setOrientation(LinearLayout.HORIZONTAL);
+                  convertBtn.setGravity(Gravity.CENTER);
+                  convertBtn.setClickable(true);
+                  convertBtn.setBackground(rip(Pal.primary, Pal.onPrimary, 30));
+                  convertBtn.addView(new IconView(this, IconView.SYNC).color(Pal.onPrimary),
+                          lp(dp(24), dp(24)));
+                  convertText = tv("Convert", 18, Pal.onPrimary, true);
+                  convertBtn.addView(convertText, lpm(-2, -2, dp(10), 0, 0, 0));
+                  convertBtn.setOnClickListener(v -> startConvert());
+                  pressable(convertBtn);
+                  bottomBar.addView(convertBtn, new FrameLayout.LayoutParams(-1, dp(60)));
+                  root.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+                  intro.add(bottomBar);
+              }
+
+              private void buildOverlay() {
+                  overlay = new FrameLayout(this);
+                  overlay.setBackgroundColor(0x99000000);
+                  overlay.setClickable(true);
+                  overlay.setVisibility(View.GONE);
+
+                  card = vertical();
+                  card.setPadding(dp(24), dp(24), dp(24), dp(20));
+                  card.setBackground(rr(Pal.dialog, 28));
+
+                  FrameLayout ring = new FrameLayout(this);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(Pal.primC);
+                  ring.setBackground(g);
+                  dlgIcon = new IconView(this, IconView.SYNC).color(Pal.onPrimC);
+                  ring.addView(dlgIcon, new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
+                  LinearLayout.LayoutParams rp = lp(dp(60), dp(60));
+                  rp.gravity = Gravity.CENTER_HORIZONTAL;
+                  card.addView(ring, rp);
+
+                  dlgTitle = tv("Converting videos", 22, Pal.text, true);
+                  dlgTitle.setGravity(Gravity.CENTER);
+                  card.addView(dlgTitle, lpm(-1, -2, 0, dp(16), 0, 0));
+
+                  curPct = tv("0%", 14, Pal.primary, true);
+                  card.addView(valueRow("Current video", curPct), lpm(-1, -2, dp(2), dp(22), dp(2), 0));
+                  curBar = new PillBar(this);
+                  card.addView(curBar, lpm(-1, dp(10), 0, dp(8), 0, 0));
+
+                  totPct = tv("0%", 14, Pal.primary, true);
+                  card.addView(valueRow("Total", totPct), lpm(-1, -2, dp(2), dp(18), dp(2), 0));
+                  totBar = new PillBar(this);
+                  card.addView(totBar, lpm(-1, dp(10), 0, dp(8), 0, 0));
+
+                  dlgStatus = tv("", 13, Pal.sub, false);
+                  dlgStatus.setGravity(Gravity.CENTER);
+                  dlgStatus.setMaxLines(5);
+                  dlgStatus.setEllipsize(TextUtils.TruncateAt.END);
+                  dlgStatus.setVisibility(View.GONE);
+                  card.addView(dlgStatus, lpm(-1, -2, 0, dp(16), 0, 0));
+
+                  dlgBtn = new LinearLayout(this);
+                  dlgBtn.setOrientation(LinearLayout.HORIZONTAL);
+                  dlgBtn.setGravity(Gravity.CENTER);
+                  dlgBtn.setClickable(true);
+                  dlgBtnText = tv("Cancel", 16, Pal.onSecC, true);
+                  dlgBtn.addView(dlgBtnText);
+                  styleDialogButton(false);
+                  dlgBtn.setOnClickListener(v -> {
+                      if (ConvertService.running) ConvertService.cancel();
+                      else closeProgress();
+                  });
+                  pressable(dlgBtn);
+                  card.addView(dlgBtn, lpm(-1, dp(52), 0, dp(24), 0, 0));
+
+                  FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+                  params.setMargins(dp(28), 0, dp(28), 0);
+                  overlay.addView(card, params);
+                  root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+              }
+
+              private void styleDialogButton(boolean primary) {
+                  dlgBtn.setBackground(primary ? rip(Pal.primary, Pal.onPrimary, 26)
+                          : rip(Pal.secC, Pal.onSecC, 26));
+                  dlgBtnText.setTextColor(primary ? Pal.onPrimary : Pal.onSecC);
+              }
+
+              // ---------------------------------------------------------------- state
+
+              private boolean busy() {
+                  return ConvertService.running;
+              }
+
+              private int maxCores() {
+                  return Math.max(1, Runtime.getRuntime().availableProcessors());
+              }
+
+              private String coresLabel(int n) {
+                  return n + (n == 1 ? " core" : " cores");
+              }
+
+              private void updateHint() {
+                  if (hint == null) return;
+                  boolean avi = prefs.getInt("format", 0) == 1;
+                  float mb = (prefs.getInt("kbps", 400) + (avi ? 64f : 12.2f)) * 0.0075f;
+                  hint.setText(String.format(Locale.US,
+                          "Higher bitrate = sharper video, bigger file. Up to about %.1f MB per minute.",
+                          mb));
+              }
+
+              private String countLabel() {
+                  int n = items.size();
+                  return n + (n == 1 ? " video selected" : " videos selected");
+              }
+
+              private void updateCount() {
+                  if (countText != null) countText.setText(countLabel());
+              }
+
+              private void updateButton() {
+                  if (convertText == null) return;
+                  int n = items.size();
+                  convertText.setText(n == 0 ? "Convert"
+                          : n == 1 ? "Convert 1 video" : "Convert " + n + " videos");
+              }
+
+              private void setIf(TextView t, String s) {
+                  if (!t.getText().toString().equals(s)) t.setText(s);
+              }
+
+              // ------------------------------------------------------------- progress
+
+              private void openProgress(boolean animate) {
+                  if (overlay == null) return;
+                  shown = true;
+                  done = false;
+                  dlgTitle.setText("Converting videos");
+                  dlgIcon.setType(IconView.SYNC);
+                  dlgBtnText.setText("Cancel");
+                  styleDialogButton(false);
+                  overlay.setVisibility(View.VISIBLE);
+                  if (animate) {
+                      overlay.setAlpha(0f);
+                      overlay.animate().alpha(1f).setStartDelay(0).setDuration(220)
+                              .setInterpolator(new LinearInterpolator()).start();
+                      card.setScaleX(0.86f);
+                      card.setScaleY(0.86f);
+                      card.setAlpha(0f);
+                      card.setTranslationY(dp(24));
+                      card.animate().scaleX(1f).scaleY(1f).alpha(1f).translationY(0f).setStartDelay(40)
+                              .setDuration(420).setInterpolator(EASE).start();
+                  } else {
+                      overlay.setAlpha(1f);
+                      card.setScaleX(1f);
+                      card.setScaleY(1f);
+                      card.setAlpha(1f);
+                      card.setTranslationY(0f);
+                  }
+                  startSpin();
+                  handler.removeCallbacks(poll);
+                  handler.post(poll);
+              }
+
+              private void update() {
+                  curBar.setValue(ConvertService.current);
+                  totBar.setValue(ConvertService.total);
+                  setIf(curPct, ConvertService.current + "%");
+                  setIf(totPct, ConvertService.total + "%");
+                  String report = ConvertService.report;
+                  if (done) report = report.replace("Finished", "").replace("Cancelled", "").trim();
+                  if (report.isEmpty()) {
+                      dlgStatus.setVisibility(View.GONE);
+                  } else {
+                      dlgStatus.setVisibility(View.VISIBLE);
+                      setIf(dlgStatus, report);
+                  }
+              }
+
+              private void finished() {
+                  done = true;
+                  stopSpin();
+                  boolean cancelled = ConvertService.report.contains("Cancelled");
+                  dlgTitle.setText(cancelled ? "Cancelled" : "Finished");
+                  dlgIcon.setType(cancelled ? IconView.CLOSE : IconView.CHECK);
+                  dlgIcon.setScaleX(0.3f);
+                  dlgIcon.setScaleY(0.3f);
+                  dlgIcon.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(420)
+                          .setInterpolator(new OvershootInterpolator(2.4f)).start();
+                  dlgBtnText.setText("Done");
+                  styleDialogButton(true);
+              }
+
+              private void closeProgress() {
+                  shown = false;
+                  done = false;
+                  stopSpin();
+                  handler.removeCallbacks(poll);
+                  overlay.animate().alpha(0f).setStartDelay(0).setDuration(220)
+                          .setInterpolator(new LinearInterpolator()).withEndAction(() -> {
+                              if (!shown) overlay.setVisibility(View.GONE);
+                          }).start();
+                  card.animate().scaleX(0.92f).scaleY(0.92f).alpha(0f).setStartDelay(0).setDuration(200)
+                          .setInterpolator(EASE).start();
+                  ConvertService.reset();
+              }
+
+              private void startSpin() {
+                  stopSpin();
+                  spin = ObjectAnimator.ofFloat(dlgIcon, View.ROTATION, 0f, 360f);
+                  spin.setDuration(1500);
+                  spin.setInterpolator(new LinearInterpolator());
+                  spin.setRepeatCount(ValueAnimator.INFINITE);
+                  spin.start();
+              }
+
+              private void stopSpin() {
+                  if (spin != null) spin.cancel();
+                  spin = null;
+                  if (dlgIcon != null) dlgIcon.setRotation(0f);
+              }
+
+              @Override
+              @SuppressWarnings("deprecation")
+              public void onBackPressed() {
+                  if (shown && done) {
+                      closeProgress();
+                      return;
+                  }
+                  super.onBackPressed();
+              }
+
+              // ---------------------------------------------------------- refresh rate
+
+              private void detectRates() {
+                  rates.clear();
+                  try {
+                      Display d = getDisplay();
+                      if (d == null) return;
+                      baseMode = d.getMode();
+                      modes = d.getSupportedModes();
+                      int[] targets = {120, 90, 60};
+                      for (int t : targets) if (modeFor(t) != null) rates.add(t);
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              private Display.Mode modeFor(int hz) {
+                  if (modes == null || baseMode == null) return null;
+                  for (Display.Mode m : modes) {
+                      if (m.getPhysicalWidth() != baseMode.getPhysicalWidth()
+                              || m.getPhysicalHeight() != baseMode.getPhysicalHeight()) continue;
+                      if (Math.abs(m.getRefreshRate() - hz) < 1.5f) return m;
+                  }
+                  return null;
+              }
+
+              private void applyRefresh() {
+                  int hz = prefs.getInt("hz", 0);
+                  if (hz == 0 || !rates.contains(hz)) hz = rates.isEmpty() ? 60 : rates.get(0);
+                  setRate(hz);
+              }
+
+              private void setRate(int hz) {
+                  curHz = hz;
+                  try {
+                      Display.Mode m = modeFor(hz);
+                      WindowManager.LayoutParams p = getWindow().getAttributes();
+                      if (m != null) p.preferredDisplayModeId = m.getModeId();
+                      p.preferredRefreshRate = hz;
+                      getWindow().setAttributes(p);
+                  } catch (Throwable ignored) {
+                  }
+              }
+
+              private String hzText() {
+                  if (rates.size() <= 1) return "Your screen supports " + curHz + " Hz";
+                  return prefs.getInt("hz", 0) == 0 ? "Auto: using " + curHz + " Hz" : curHz + " Hz";
+              }
+
+              // --------------------------------------------------------------- videos
+
+              private void pickVideos() {
+                  if (busy()) return;
+                  Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("video/*");
+                  i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                  startActivityForResult(i, PICK);
+              }
+
+              @Override
+              protected void onActivityResult(int request, int result, Intent data) {
+                  if (request != PICK || result != RESULT_OK || data == null || busy()) return;
+                  ClipData clip = data.getClipData();
+                  int count = clip != null ? clip.getItemCount() : 1;
+                  boolean tooMany = false;
+                  for (int i = 0; i < count; i++) {
+                      Uri uri = clip != null ? clip.getItemAt(i).getUri() : data.getData();
+                      if (uri == null) continue;
+                      boolean exists = false;
+                      for (Item it : items) if (it.uri.equals(uri)) exists = true;
+                      if (exists) continue;
+                      if (items.size() >= MAX_VIDEOS) {
+                          tooMany = true;
+                          break;
+                      }
+                      Item item = new Item();
+                      item.uri = uri;
+                      item.name = nameOf(uri);
+                      items.add(item);
+                      loadInfo(item);
+                  }
+                  ConvertService.reset();
+                  refreshFiles();
+                  updateButton();
+                  if (tooMany) {
+                      Toast.makeText(this, "Only 10 videos can be added", Toast.LENGTH_SHORT).show();
+                  }
+              }
+
+              private String nameOf(Uri uri) {
+                  try (Cursor c = getContentResolver().query(uri,
+                          new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                      if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+                  } catch (Exception ignored) {
+                  }
+                  return "video";
+              }
+
+              private static String codecName(String mime) {
+                  if (mime.equals("video/hevc")) return "HEVC";
+                  if (mime.equals("video/avc")) return "H.264";
+                  if (mime.equals("video/av01")) return "AV1";
+                  if (mime.contains("vp9")) return "VP9";
+                  if (mime.contains("vp8")) return "VP8";
+                  if (mime.equals("video/mp4v-es")) return "MPEG-4";
+                  if (mime.equals("video/3gpp")) return "H.263";
+                  return mime.replace("video/", "").toUpperCase(Locale.US);
+              }
+
+              private void loadInfo(Item it) {
+                  new Thread(() -> {
+                      String res = "";
+                      String codec = "";
+                      String dur = "";
+                      boolean tenBit = false;
+                      Bitmap bmp = null;
+                      MediaMetadataRetriever r = new MediaMetadataRetriever();
+                      try {
+                          r.setDataSource(this, it.uri);
+                          String w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+                          String h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+                          String d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                          if (w != null && h != null) {
+                              res = Math.min(Integer.parseInt(w), Integer.parseInt(h)) + "p";
+                          }
+                          if (d != null) {
+                              long sec = Long.parseLong(d) / 1000;
+                              dur = sec >= 3600
+                                      ? String.format(Locale.US, "%d:%02d:%02d", sec / 3600,
+                                              sec / 60 % 60, sec % 60)
+                                      : String.format(Locale.US, "%d:%02d", sec / 60, sec % 60);
+                          }
+                          bmp = r.getScaledFrameAtTime(1000000L,
+                                  MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 240, 180);
+                      } catch (Exception ignored) {
+                      } finally {
+                          try {
+                              r.release();
+                          } catch (Exception ignored) {
+                          }
+                      }
+                      MediaExtractor ex = new MediaExtractor();
+                      try {
+                          ex.setDataSource(this, it.uri, null);
+                          for (int i = 0; i < ex.getTrackCount(); i++) {
+                              MediaFormat f = ex.getTrackFormat(i);
+                              String m = f.getString(MediaFormat.KEY_MIME);
+                              if (m != null && m.startsWith("video/")) {
+                                  codec = codecName(m);
+                                  if (m.equals("video/hevc") && f.containsKey(MediaFormat.KEY_PROFILE)) {
+                                      int pr = f.getInteger(MediaFormat.KEY_PROFILE);
+                                      if (pr == 2 || pr == 4096) tenBit = true;
+                                  }
+                                  break;
+                              }
+                          }
+                      } catch (Exception ignored) {
+                      } finally {
+                          try {
+                              ex.release();
+                          } catch (Exception ignored) {
+                          }
+                      }
+                      StringBuilder b = new StringBuilder();
+                      String[] parts = {res, codec, tenBit ? "10bit" : "", dur};
+                      for (String s : parts) {
+                          if (s.isEmpty()) continue;
+                          if (b.length() > 0) b.append(" • ");
+                          b.append(s);
+                      }
+                      it.info = b.toString();
+                      it.thumb = bmp;
+                      runOnUiThread(() -> bindInfo(it));
+                  }).start();
+              }
+
+              private void bindInfo(Item it) {
+                  if (isDestroyed()) return;
+                  for (Row r : rows) {
+                      if (r.item != it) continue;
+                      r.info.setText(it.info.isEmpty() ? "No details" : it.info);
+                      if (it.thumb != null) {
+                          r.thumb.setImageBitmap(it.thumb);
+                          r.thumb.setAlpha(0f);
+                          r.thumb.animate().alpha(1f).setStartDelay(0).setDuration(300)
+                                  .setInterpolator(new LinearInterpolator()).start();
+                      }
+                  }
+              }
+
+              private Row buildRow(Item it) {
+                  Row r = new Row();
+                  r.item = it;
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.HORIZONTAL);
+                  box.setGravity(Gravity.CENTER_VERTICAL);
+                  box.setPadding(0, dp(5), 0, dp(5));
+
+                  ImageView thumb = new ImageView(this);
+                  thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                  thumb.setBackground(rr(Pal.secC, 16));
+                  thumb.setClipToOutline(true);
+                  thumb.setOutlineProvider(new ViewOutlineProvider() {
+                      @Override
+                      public void getOutline(View v, Outline o) {
+                          o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(16));
+                      }
+                  });
+                  if (it.thumb != null) thumb.setImageBitmap(it.thumb);
+                  box.addView(thumb, lp(dp(84), dp(58)));
+
+                  LinearLayout col = vertical();
+                  TextView name = tv(it.name, 15, Pal.text, true);
+                  name.setMaxLines(2);
+                  name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                  TextView info = tv(it.info.isEmpty() ? "Reading info..." : it.info, 12, Pal.sub, false);
+                  info.setSingleLine(true);
+                  info.setEllipsize(TextUtils.TruncateAt.END);
+                  col.addView(name);
+                  col.addView(info, lpm(-1, -2, 0, dp(4), 0, 0));
+                  box.addView(col, lpw(0, -2, 1f, dp(14), 0, dp(10), 0));
+
+                  FrameLayout x = circleButton(IconView.CLOSE, 36, 16, Pal.secC, Pal.onSecC);
+                  x.setOnClickListener(v -> removeRow(r));
+                  pressable(x);
+                  box.addView(x, lp(dp(36), dp(36)));
+
+                  r.box = box;
+                  r.thumb = thumb;
+                  r.info = info;
+                  return r;
+              }
+
+              private void refreshFiles() {
+                  if (filesCard == null) return;
+                  filesCard.removeAllViews();
+                  rows.clear();
+                  countText = null;
+                  if (items.isEmpty()) {
+                      LinearLayout empty = new LinearLayout(this);
+                      empty.setOrientation(LinearLayout.HORIZONTAL);
+                      empty.setGravity(Gravity.CENTER_VERTICAL);
+                      empty.addView(badge(IconView.VIDEO, 44, 22, Pal.secC, Pal.onSecC),
+                              lp(dp(44), dp(44)));
+                      LinearLayout col = vertical();
+                      col.addView(tv("No videos selected", 16, Pal.text, true));
+                      col.addView(tv("Tap Select videos above to add some", 13, Pal.sub, false),
+                              lpm(-2, -2, 0, dp(3), 0, 0));
+                      empty.addView(col, lpw(0, -2, 1f, dp(14), 0, 0, 0));
+                      filesCard.addView(empty, lp(-1, -2));
+                      return;
+                  }
+                  countText = label(countLabel());
+                  filesCard.addView(countText, lpm(-2, -2, dp(2), 0, 0, dp(4)));
+                  int fresh = 0;
+                  for (Item it : items) {
+                      Row r = buildRow(it);
+                      filesCard.addView(r.box, lp(-1, -2));
+                      rows.add(r);
+                      if (!it.shown) {
+                          it.shown = true;
+                          r.box.setAlpha(0f);
+                          r.box.setTranslationY(dp(16));
+                          r.box.animate().alpha(1f).translationY(0f).setStartDelay(fresh * 50L)
+                                  .setDuration(380).setInterpolator(EASE).start();
+                          fresh++;
+                      }
+                  }
+              }
+
+              private void removeRow(Row r) {
+                  if (busy() || !rows.contains(r)) return;
+                  final View v = r.box;
+                  items.remove(r.item);
+                  rows.remove(r);
+                  ConvertService.reset();
+                  updateCount();
+                  updateButton();
+                  v.setEnabled(false);
+                  final int h = v.getHeight();
+                  v.animate().alpha(0f).translationX(dp(48)).setStartDelay(0).setDuration(220)
+                          .setInterpolator(EASE).start();
+                  ValueAnimator a = ValueAnimator.ofInt(h, 0);
+                  a.setDuration(280);
+                  a.setInterpolator(EASE);
+                  a.addUpdateListener(an -> {
+                      ViewGroup.LayoutParams p = v.getLayoutParams();
+                      p.height = (int) an.getAnimatedValue();
+                      v.setLayoutParams(p);
+                  });
+                  a.addListener(new AnimatorListenerAdapter() {
+                      @Override
+                      public void onAnimationEnd(Animator an) {
+                          if (v.getParent() == filesCard) filesCard.removeView(v);
+                          if (items.isEmpty()) refreshFiles();
+                      }
+                  });
+                  a.start();
+              }
+
+              // ----------------------------------------------------------- converting
+
+              private void startConvert() {
+                  if (busy()) return;
+                  if (items.isEmpty()) {
+                      Toast.makeText(this, "Select videos first", Toast.LENGTH_SHORT).show();
+                      shake(convertBtn);
+                      return;
+                  }
+                  ArrayList<Uri> uris = new ArrayList<>();
+                  ArrayList<String> names = new ArrayList<>();
+                  for (Item it : items) {
+                      uris.add(it.uri);
+                      names.add(it.name);
+                  }
+                  int max = maxCores();
+                  ConvertService.reset();
+                  ConvertService.running = true;
+                  Intent i = new Intent(this, ConvertService.class);
+                  i.putParcelableArrayListExtra("uris", uris);
+                  i.putStringArrayListExtra("names", names);
+                  i.putExtra("avi", prefs.getInt("format", 0) == 1);
+                  i.putExtra("size", SIZES[clampIdx(prefs.getInt("size", 2), 3)]);
+                  i.putExtra("fps", prefs.getInt("fps", 30));
+                  i.putExtra("kbps", prefs.getInt("kbps", 400));
+                  i.putExtra("cores", Math.min(prefs.getInt("cores", max), max));
+                  i.putExtra("part", splitToggle.isOn()
+                          ? MINUTES[clampIdx(prefs.getInt("minutes", 0), 3)] * 60 : 0);
+                  startForegroundService(i);
+                  openProgress(true);
+              }
+
+              // -------------------------------------------------------------- settings
+
+              private Dialog makeDialog(View view) {
+                  Dialog d = new Dialog(this);
+                  d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+                  d.setContentView(view, new ViewGroup.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                  Window w = d.getWindow();
+                  if (w != null) {
+                      w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                      w.setDimAmount(0.5f);
+                      int width = Math.min(dp(340), getResources().getDisplayMetrics().widthPixels - dp(40));
+                      w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+                      w.setGravity(Gravity.CENTER);
+                  }
+                  return d;
+              }
+
+              private void showSettings() {
+                  LinearLayout box = vertical();
+                  box.setPadding(dp(24), dp(24), dp(24), dp(12));
+                  box.setBackground(rr(Pal.dialog, 28));
+                  Dialog d = makeDialog(box);
+
+                  box.addView(tv("Settings", 24, Pal.text, true));
+
+                  box.addView(label("Theme"), lpm(-2, -2, dp(2), dp(22), 0, 0));
+                  LinearLayout themes = new LinearLayout(this);
+                  chipGroup(themes, new String[]{"System", "Light", "Dark"},
+                          clampIdx(prefs.getInt("theme", 0), 3), i -> {
+                              if (i == prefs.getInt("theme", 0)) return;
+                              prefs.edit().putInt("theme", i).apply();
+                              handler.postDelayed(() -> {
+                                  d.dismiss();
+                                  recreate();
+                              }, 260);
+                          });
+                  box.addView(themes, lpm(-1, -2, 0, dp(8), 0, 0));
+
+                  box.addView(label("Refresh rate"), lpm(-2, -2, dp(2), dp(20), 0, 0));
+                  ArrayList<Integer> asc = new ArrayList<>(rates);
+                  Collections.reverse(asc);
+                  final int[] values = new int[asc.size() + 1];
+                  String[] labels = new String[asc.size() + 1];
+                  labels[0] = "Auto";
+                  int sel = 0;
+                  for (int i = 0; i < asc.size(); i++) {
+                      values[i + 1] = asc.get(i);
+                      labels[i + 1] = asc.get(i) + " Hz";
+                      if (asc.get(i) == prefs.getInt("hz", 0)) sel = i + 1;
+                  }
+                  final TextView hzHint = tv(hzText(), 12, Pal.sub, false);
+                  LinearLayout hz = new LinearLayout(this);
+                  chipGroup(hz, labels, sel, i -> {
+                      prefs.edit().putInt("hz", values[i]).apply();
+                      applyRefresh();
+                      hzHint.setText(hzText());
+                  });
+                  box.addView(hz, lpm(-1, -2, 0, dp(8), 0, 0));
+                  box.addView(hzHint, lpm(-1, -2, dp(2), dp(8), 0, 0));
+
+                  LinearLayout foot = new LinearLayout(this);
+                  foot.setOrientation(LinearLayout.HORIZONTAL);
+                  foot.setGravity(Gravity.CENTER_VERTICAL);
+                  foot.addView(tv("Created by Rupom", 13, Pal.sub, false),
+                          new LinearLayout.LayoutParams(0, -2, 1f));
+                  TextView close = tv("Close", 15, Pal.primary, true);
+                  close.setGravity(Gravity.CENTER);
+                  close.setPadding(dp(18), 0, dp(18), 0);
+                  close.setClickable(true);
+                  close.setBackground(rip(0x00000000, Pal.primary, 20));
+                  close.setOnClickListener(v -> d.dismiss());
+                  foot.addView(close, lp(-2, dp(44)));
+                  box.addView(foot, lpm(-1, -2, dp(2), dp(18), 0, 0));
+
+                  d.show();
+                  popIn(box);
+              }
+
+              // ------------------------------------------------------------- lifecycle
+
+              @Override
+              protected void onStart() {
+                  super.onStart();
+                  if (!rates.isEmpty()) setRate(curHz);
+                  if (shown) {
+                      handler.removeCallbacks(poll);
+                      handler.post(poll);
+                  } else if (busy() && overlay != null) {
+                      openProgress(true);
+                  }
+              }
+
+              @Override
+              protected void onStop() {
+                  handler.removeCallbacks(poll);
+                  super.onStop();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  handler.removeCallbacksAndMessages(null);
+                  stopSpin();
+                  super.onDestroy();
+              }
+          }
+          EOF
+      - name: Cache FFmpeg
+        id: ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs
+          key: ffmpeg-v1
+      - name: Build FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          ROOT="$PWD"
+          TOOL="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir work && cd work
+          curl -fL --retry 5 -o ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+          curl -fL --retry 5 -o lame.tar.gz https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+          curl -fL --retry 5 -o amr.tar.gz https://downloads.sourceforge.net/project/opencore-amr/opencore-amr/opencore-amr-0.1.6.tar.gz
+          for ABI in arm64-v8a armeabi-v7a; do
+            if [ $ABI = arm64-v8a ]; then
+              HOST=aarch64-linux-android; CC_NAME=aarch64-linux-android29; ARCH="--arch=aarch64"
+            else
+              HOST=arm-linux-androideabi; CC_NAME=armv7a-linux-androideabi29; ARCH="--arch=arm --cpu=armv7-a"
+            fi
+            B="$ROOT/work/$ABI"; P="$B/prefix"; mkdir -p "$P"
+            for F in ffmpeg.tar.xz lame.tar.gz amr.tar.gz; do tar -xf $F -C "$B"; done
+            for LIB in lame-3.100 opencore-amr-0.1.6; do
+              (
+                cd "$B/$LIB"
+                EXTRA=""
+                if [ $LIB = lame-3.100 ]; then EXTRA="--disable-frontend"; fi
+                CC="$TOOL/$CC_NAME-clang" CXX="$TOOL/$CC_NAME-clang++" \
+                AR="$TOOL/llvm-ar" RANLIB="$TOOL/llvm-ranlib" CFLAGS="-O2 -fPIC" CXXFLAGS="-O2 -fPIC" \
+                ./configure --host=$HOST --prefix="$P" --disable-shared --enable-static $EXTRA
+                make -j$(nproc)
+                make install
+              )
+            done
+            (
+              cd "$B/ffmpeg-7.1.1"
+              ./configure --target-os=android $ARCH --enable-cross-compile \
+                --cc="$TOOL/$CC_NAME-clang" --cxx="$TOOL/$CC_NAME-clang++" \
+                --ar="$TOOL/llvm-ar" --ranlib="$TOOL/llvm-ranlib" \
+                --nm="$TOOL/llvm-nm" --strip="$TOOL/llvm-strip" \
+                --enable-version3 --enable-libmp3lame --enable-libopencore-amrnb \
+                --disable-autodetect --disable-network --disable-doc \
+                --disable-ffplay --disable-ffprobe --enable-pic \
+                --extra-cflags="-I$P/include" \
+                --extra-ldflags="-L$P/lib -static-libstdc++ -Wl,-z,max-page-size=16384" \
+                --extra-libs="-lm"
+              make -j$(nproc) ffmpeg
+              mkdir -p "$ROOT/app/src/main/jniLibs/$ABI"
+              cp ffmpeg "$ROOT/app/src/main/jniLibs/$ABI/libffmpeg.so"
+              "$TOOL/llvm-strip" "$ROOT/app/src/main/jniLibs/$ABI/libffmpeg.so"
+            )
+          done
+      - name: Build APK
+        run: |
+          gradle :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk BayConvertLite.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "lite-${{ github.run_number }}" BayConvertLite.apk --repo "${{ github.repository }}" --title "Bay Convert Lite ${{ github.run_number }}" --notes "Bay Convert Lite APK"
